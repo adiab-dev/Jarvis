@@ -38,3 +38,9 @@ The backend can search the web through Tavily. It uses Tavily's Basic search mod
 
 Keep the key in the environment variable; do not put it in chat messages or source files. Search queries are sent to Tavily, while the model and the rest of the app remain local.
 
+
+## Fast action routes
+
+Clear, action-only prompts can bypass Ollama using the regular-expression routes in `backend/action_routes.json`. Each route has a `pattern` with named capture groups, a `tool` name from `backend/tool_registry.py`, an `arguments` object, and a `result` template for Jarvis's spoken response. Use `{group_name}` to insert captured values. `strip_arguments` trims whitespace and surrounding quotes from selected tool arguments; `result_map` can choose a result template based on a captured `verb`. Routes must match the full prompt. Prompts that do not match keep using the normal model flow.
+
+File and folder routes still go through the existing path checks and approval prompt. Add routes from the most specific pattern to the most general so broad patterns such as app launch do not catch more specific commands.

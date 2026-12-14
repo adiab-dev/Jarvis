@@ -1,0 +1,65 @@
+[
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?(?:play|put on)\\s+(?P<query>.+?)\\s+(?:on|in)\\s+spotify[.!?]*",
+    "tool": "spotify_control",
+    "arguments": {"action": "search_play", "query": "{query}"},
+    "strip_arguments": ["query"],
+    "result": "Playing {query} on Spotify"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?(?:spotify\\s+)?(?P<verb>pause|resume|continue|skip|next|previous)(?:\\s+track)?(?:\\s+(?:on|in)\\s+spotify)?[.!?]*",
+    "tool": "spotify_control",
+    "arguments": {"action": "{verb}", "query": ""},
+    "argument_maps": {"action": {"resume": "play", "continue": "play", "skip": "next"}},
+    "result_map": {
+      "pause": "Paused Spotify",
+      "resume": "Resumed Spotify",
+      "continue": "Resumed Spotify",
+      "skip": "Skipped to the next Spotify track",
+      "next": "Skipped to the next Spotify track",
+      "previous": "Went to the previous Spotify track"
+    }
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?create\\s+(?:a\\s+)?(?:folder|directory)\\s+(?P<path>[A-Za-z]:\\\\.+?)[.!?]*",
+    "tool": "manage_files_and_folders",
+    "arguments": {"path": "{path}", "content": "", "mode": "create"},
+    "strip_arguments": ["path"],
+    "result": "Created folder {path}"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?create\\s+(?:a\\s+)?file\\s+(?P<path>[A-Za-z]:\\\\.+?)(?:\\s+with content:\\s*(?P<content>[\\s\\S]*))?",
+    "tool": "manage_files_and_folders",
+    "arguments": {"path": "{path}", "content": "{content}", "mode": "create"},
+    "strip_arguments": ["path"],
+    "result": "Created file {path}"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?(?:write|overwrite)\\s+(?:to\\s+)?(?:the\\s+)?file\\s+(?P<path>[A-Za-z]:\\\\.+?)\\s+with content:\\s*(?P<content>[\\s\\S]*)",
+    "tool": "manage_files_and_folders",
+    "arguments": {"path": "{path}", "content": "{content}", "mode": "overwrite"},
+    "strip_arguments": ["path"],
+    "result": "Updated file {path}"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?append to (?:the\\s+)?file\\s+(?P<path>[A-Za-z]:\\\\.+?)\\s+content:\\s*(?P<content>[\\s\\S]*)",
+    "tool": "manage_files_and_folders",
+    "arguments": {"path": "{path}", "content": "{content}", "mode": "append"},
+    "strip_arguments": ["path"],
+    "result": "Added content to {path}"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?delete\\s+(?:the\\s+)?(?:file|folder|directory)\\s+(?P<path>[A-Za-z]:\\\\.+?)[.!?]*",
+    "tool": "manage_files_and_folders",
+    "arguments": {"path": "{path}", "content": "", "mode": "delete"},
+    "strip_arguments": ["path"],
+    "result": "Deleted {path}"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?(?:launch|open|start)\\s+(?P<target>.+?)[.!?]*",
+    "tool": "launch_app",
+    "arguments": {"target": "{target}"},
+    "strip_arguments": ["target"],
+    "result": "Launched {target}"
+  }
+]

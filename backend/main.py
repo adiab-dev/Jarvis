@@ -22,6 +22,7 @@ from tool_registry import (
     wait_for_path_approval,
 )
 from tools.spotify_desktop import control as spotify_desktop_control, status as spotify_desktop_status
+from intent_router import route_action
 
 
 DEFAULT_TTS_VOICE = "jarvis.wav"
@@ -156,6 +157,57 @@ def synthesize_speech(text: str, voice: str) -> bytes:
 async def chat(request: ChatRequest):
     try:
         def generate():
+            latest_user_prompt = next(
+                (message.get("content", "") for message in reversed(request.messages)
+                 if message.get("role") == "user" and isinstance(message.get("content"), str)),
+                "",
+            )
+            routed_actions = route_action(latest_user_prompt)
+            if routed_actions:
+                action = routed_actions
+                try:
+                    if action.tool == "manage_files_and_folders":
+                        from tools.folder_and_file_creator import check_path_access
+
+                        path = action.arguments.get("path", "")
+                        mode = action.arguments.get("mode", "create")
+                        access = check_path_access(path)
+                        if access == "blocked":
+                            result = "This path is blocked or invalid. No files were changed."
+                        elif access == "confirmation_required" or mode == "delete":
+                            approval_id = create_path_approval(path, mode)
+                            yield json.dumps({"confirmation_required": {
+                                "approval_id": approval_id,
+                                "path": path,
+                                "mode": mode,
+                                "content": action.arguments.get("content", ""),
+                            }}) + "\n"
+                            if wait_for_path_approval(approval_id):
+                                result = execute_tool(action.tool, action.arguments, path_confirmed=True)
+                            else:
+                                result = "The user did not approve this file change. No files were changed."
+                        else:
+                            result = execute_tool(action.tool, action.arguments)
+                    else:
+                        result = execute_tool(action.tool, action.arguments)
+                except Exception as error:
+                    result = f"Tool error ({action.tool}): {error}"
+
+                lowered_result = result.lower()
+                failures = (
+                    "not found", "path invalid", "failed:", "no match", "tool error",
+                    "couldn't", "could not", "permission denied", "error creating",
+                    "invalid mode", "blocked or invalid", "nothing was deleted",
+                    "already exists", "overwrite and append modes apply",
+                    "did not approve", "approval is required",
+                )
+                if any(marker in lowered_result for marker in failures):
+                    response_text = result
+                else:
+                    response_text = action.description
+                yield json.dumps({"content": response_text}) + "\n"
+                return
+
             messages = [
                 {"role": "system", "content": WEB_SEARCH_INSTRUCTION},
                 *request.messages,
