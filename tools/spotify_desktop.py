@@ -415,7 +415,13 @@ _FIND_PLAYLIST_PLAY_BUTTON_JS = r"""
         return { ok: false, error: 'no visible play buttons in main content' };
     }
 
-    candidates.sort((a, b) => (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height));
+    // Search/playlist action buttons are above the persistent bottom player.
+    // Prefer the topmost visible play-button; area alone is ambiguous because
+    // Spotify can render both controls at the same 48x48 size.
+    candidates.sort((a, b) => {
+        if (Math.abs(a.rect.top - b.rect.top) > 2) return a.rect.top - b.rect.top;
+        return (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height);
+    });
     const top = candidates[0];
 
     return {
@@ -429,7 +435,6 @@ _FIND_PLAYLIST_PLAY_BUTTON_JS = r"""
     };
 })()
 """
-
 
 # Find the sidebar "Liked Songs" entry by text. Used only by the discovery
 # helper so the user can lock in a static coordinate.
@@ -813,41 +818,25 @@ def _search_and_play(query: str) -> dict:
         if not (isinstance(wait_info, dict) and wait_info.get("ok")):
             return {"ok": False, "error": (wait_info or {}).get("error", "results did not load")}
 
-        attempts_log: list[dict] = []
-
-        if TOP_PLAY_BUTTON_COORD is not None:
-            x, y = TOP_PLAY_BUTTON_COORD
-            probe = _cdp_eval(ws, msg_id, _element_at_coord_js(x, y)); msg_id += 1
-            attempts_log.append({"via": "static", "coord": [x, y], "elementAtCoord": probe})
-            played, verify, msg_id = _click_and_verify(ws, msg_id, x, y)
-            if played:
-                return {"ok": True, "via": "static-coord", "coord": [x, y],
-                        "title": verify.get("track", "")}
-
         btn_info = _cdp_eval(ws, msg_id, _FIND_TOP_PLAY_BUTTON_JS); msg_id += 1
         if not (isinstance(btn_info, dict) and btn_info.get("ok")):
             return {
                 "ok": False,
                 "error": (btn_info or {}).get("error", "no top play button"),
-                "diagnostics": {"attempts": attempts_log, "btn_info": btn_info},
+                "diagnostics": {"btn_info": btn_info},
             }
 
-        x = int(btn_info["x"]); y = int(btn_info["y"])
-        probe = _cdp_eval(ws, msg_id, _element_at_coord_js(x, y)); msg_id += 1
-        attempts_log.append({
-            "via": "dynamic", "coord": [x, y],
-            "buttonTitle": btn_info.get("title", ""),
-            "elementAtCoord": probe,
-        })
+        x = int(btn_info["x"])
+        y = int(btn_info["y"])
         played, verify, msg_id = _click_and_verify(ws, msg_id, x, y)
         if played:
-            return {"ok": True, "via": "dynamic", "coord": [x, y],
+            return {"ok": True, "via": "live-coordinate-click", "coord": [x, y],
                     "title": verify.get("track", "")}
 
         return {
             "ok": False,
-            "error": f"click dispatched at {[x, y]} but playback did not start",
-            "diagnostics": {"attempts": attempts_log},
+            "error": f"click at {[x, y]} did not start playback",
+            "diagnostics": {"buttonFinder": btn_info},
         }
     finally:
         try:
@@ -928,21 +917,21 @@ def _play_liked_songs() -> dict:
                 "diagnostics": {"navigation": nav_via},
             }
 
-        # 3) Find the header play button and click it via real mouse events.
+        # 3) Find the header button and click its current center using a mouse event.
         btn = _cdp_eval(ws, msg_id, _FIND_PLAYLIST_PLAY_BUTTON_JS); msg_id += 1
         if not (isinstance(btn, dict) and btn.get("ok")):
             return {"ok": False, "error": (btn or {}).get("error", "playlist header play button not found"),
                     "diagnostics": {"navigation": nav_via}}
 
-        x = int(btn["x"]); y = int(btn["y"])
+        x = int(btn["x"])
+        y = int(btn["y"])
         label = (btn.get("ariaLabel") or "").lower()
-
         if "pause" in label:
             return {"ok": True, "via": f"already-playing ({nav_via})"}
 
         played, verify, msg_id = _click_playlist_and_verify(ws, msg_id, x, y)
         if played:
-            return {"ok": True, "via": f"header-play ({nav_via})", "coord": [x, y]}
+            return {"ok": True, "via": f"live-coordinate-header-click ({nav_via})", "coord": [x, y]}
 
         return {
             "ok": False,
