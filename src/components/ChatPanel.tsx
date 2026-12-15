@@ -239,6 +239,7 @@ export default function ChatPanel({
         if (done) break;
       }
       appendChunk(buffer);
+      window.dispatchEvent(new Event("spotify-refresh"));
 
       if (fullResponse.trim()) {
         try {

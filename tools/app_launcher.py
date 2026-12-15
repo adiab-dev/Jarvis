@@ -50,6 +50,9 @@ class Tools:
         args = app.get("args", [])
 
         try:
+            from tools.window_stack import yield_jarvis_for_launch
+
+            yield_jarvis_for_launch(1.0)
             if args:
                 subprocess.Popen([path] + args)
             else:

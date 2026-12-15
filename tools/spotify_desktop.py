@@ -199,6 +199,9 @@ def _launch_spotify_with_flags() -> bool:
     if not os.path.isfile(SPOTIFY_EXE):
         return False
     try:
+        from tools.window_stack import yield_jarvis_for_launch
+
+        yield_jarvis_for_launch(1.0)
         subprocess.Popen([SPOTIFY_EXE] + SPOTIFY_ARGS)
         return True
     except Exception:
@@ -289,7 +292,26 @@ _STATUS_JS = r"""
         if (image && image.startsWith('data:')) image = null;
     }
 
-    return { hasPlayer: true, track: title, artist, playing, image };
+    const parseTime = (value) => {
+        const match = (value || '').trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]\d)$/);
+        return match ? Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]) : null;
+    };
+    const positionEl = document.querySelector('[data-testid="playback-position"]');
+    const durationEl = document.querySelector('[data-testid="playback-duration"]');
+    let songTimeStamp = parseTime(positionEl && (positionEl.innerText || positionEl.textContent));
+    let songDuration = parseTime(durationEl && (durationEl.innerText || durationEl.textContent));
+    const progress = document.querySelector('[data-testid="playback-progressbar"]');
+    if (progress) {
+        const max = Number(progress.getAttribute('aria-valuemax'));
+        const value = Number(progress.getAttribute('aria-valuenow'));
+        if (Number.isFinite(max) && max > 0 && songDuration === null) songDuration = max > 10000 ? max / 1000 : max;
+        if (Number.isFinite(value) && value >= 0 && songTimeStamp === null) songTimeStamp = value > 10000 ? value / 1000 : value;
+    }
+    if (songTimeStamp === null) songTimeStamp = 0;
+    const lengthRemaining = songDuration === null ? null : Math.max(0, songDuration - songTimeStamp);
+    const isPaused = playing !== true;
+
+    return { hasPlayer: true, track: title, artist, playing, isPaused, songTimeStamp, lengthRemaining, image };
 })()
 """
 
@@ -919,9 +941,13 @@ def status() -> dict:
     result = _evaluate_js(_STATUS_JS)
     if not isinstance(result, dict) or result.get("error") or not result.get("hasPlayer"):
         return {"open": _spotify_process_running(), "track": "", "artist": "",
-                "playing": None, "image": None}
+                "playing": None, "isPaused": True, "songTimeStamp": 0,
+                "lengthRemaining": None, "image": None}
     return {"open": True, "track": result.get("track", ""),
             "artist": result.get("artist", ""), "playing": result.get("playing"),
+            "isPaused": result.get("isPaused", True),
+            "songTimeStamp": result.get("songTimeStamp", 0),
+            "lengthRemaining": result.get("lengthRemaining"),
             "image": result.get("image")}
 
 
