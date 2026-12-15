@@ -13,7 +13,7 @@
   },
 
   "discord": {
-    "path": "C:\\Users\\abdel\\AppData\\Local\\Discord\\Update.exe",
+    "path": "C:\\Users\\yourusername\\AppData\\Local\\Discord\\Update.exe",
     "args": [
       "--processStart",
       "Discord.exe"
@@ -39,7 +39,7 @@
   },
 
   "vscode": {
-    "path": "C:\\Users\\abdel\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    "path": "C:\\Users\\yourusername\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
     "args": [],
     "process": "Code.exe",
     "aliases": [
@@ -65,7 +65,7 @@
   },
 
   "epicgames": {
-    "path": "C:\\Users\\abdel\\AppData\\Local\\Epic Games\\Launcher\\EpicGamesLauncher.exe",
+    "path": "C:\\Users\\yourusername\\AppData\\Local\\Epic Games\\Launcher\\EpicGamesLauncher.exe",
     "args": [],
     "process": "EpicGamesLauncher.exe",
     "aliases": [
@@ -104,7 +104,7 @@
   },
 
   "whatsapp": {
-    "path": "C:\\Users\\abdel\\AppData\\Local\\WhatsApp\\WhatsApp.exe",
+    "path": "C:\\Users\\yourusername\\AppData\\Local\\WhatsApp\\WhatsApp.exe",
     "args": [],
     "process": "WhatsApp.exe",
     "aliases": [
@@ -163,7 +163,7 @@
   },
   
   "spotify": {
-    "path": "C:\\Users\\abdel\\AppData\\Roaming\\Spotify\\Spotify.exe",
+    "path": "C:\\Users\\yourusername\\AppData\\Roaming\\Spotify\\Spotify.exe",
     "args": [
       "--remote-debugging-port=9227",
       "--remote-allow-origins=*"

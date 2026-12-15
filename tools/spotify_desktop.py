@@ -29,18 +29,6 @@ RELAUNCH_COOLDOWN = 15.0
 
 _AUTO_LAUNCH_STATUS = False
 
-# ---------------------------------------------------------------------------
-# Static coordinates.
-#
-# TOP_PLAY_BUTTON_COORD: the big green play button in search results.
-# LIKED_SONGS_SIDEBAR_COORD: the "Liked Songs" entry in the left sidebar.
-#   The sidebar must be expanded and the Spotify window must be the same size
-#   and DPI as when these were measured, otherwise the click lands on the
-#   wrong element.
-#
-# To (re)discover either coordinate, run with Spotify running:
-#   python -c "from tools.spotify_desktop import discover_liked_songs_sidebar_coord; import json; print(json.dumps(discover_liked_songs_sidebar_coord(), indent=2))"
-# ---------------------------------------------------------------------------
 TOP_PLAY_BUTTON_COORD: tuple[int, int] | None = (1039, 180)
 LIKED_SONGS_SIDEBAR_COORD: tuple[int, int] | None = (44, 211)
 
@@ -54,10 +42,8 @@ _cached_ws_url: str | None = None
 _last_relaunch_attempt: float = 0.0
 
 
-# ---------------------------------------------------------------------------
-# CDP discovery + evaluation
-# ---------------------------------------------------------------------------
 
+# CDP discovery
 def _find_ws_url() -> str | None:
     global _cached_ws_url
     try:
@@ -182,10 +168,6 @@ def _cdp_eval(ws: websocket.WebSocket, msg_id: int, expression: str) -> Any:
     return result.get("result", {}).get("value") or {}
 
 
-# ---------------------------------------------------------------------------
-# Process control / CDP self-healing
-# ---------------------------------------------------------------------------
-
 def _spotify_process_running() -> bool:
     try:
         result = subprocess.run(
@@ -276,10 +258,6 @@ def _ensure_cdp(allow_launch_when_closed: bool) -> str | None:
         _wait_for_spotify_ready(APP_READY_TIMEOUT)
     return url
 
-
-# ---------------------------------------------------------------------------
-# JS snippets
-# ---------------------------------------------------------------------------
 
 _STATUS_JS = r"""
 (() => {
@@ -605,10 +583,6 @@ def _element_at_coord_js(x: int, y: int) -> str:
 """
 
 
-# ---------------------------------------------------------------------------
-# Mouse helpers
-# ---------------------------------------------------------------------------
-
 def _mouse_move(ws: websocket.WebSocket, msg_id: int, x: int, y: int) -> None:
     _cdp_cmd(ws, msg_id, "Input.dispatchMouseEvent", {
         "type": "mouseMoved", "x": x, "y": y,
@@ -626,11 +600,6 @@ def _single_click(ws: websocket.WebSocket, msg_id: int, x: int, y: int) -> None:
         "button": "left", "buttons": 0, "clickCount": 1,
         "pointerType": "mouse",
     })
-
-
-# ---------------------------------------------------------------------------
-# Discovery helpers
-# ---------------------------------------------------------------------------
 
 def discover_top_play_button_coord(query: str = "timber") -> dict:
     ws, err = _open_cdp_ws()
@@ -778,10 +747,6 @@ def test_static_click(query: str = "timber") -> dict:
             pass
 
 
-# ---------------------------------------------------------------------------
-# Search + play
-# ---------------------------------------------------------------------------
-
 def _click_and_verify(
     ws: websocket.WebSocket, msg_id: int, x: int, y: int,
     attempts: int = 2, verify_seconds: float = 3.0,
@@ -843,11 +808,6 @@ def _search_and_play(query: str) -> dict:
             ws.close()
         except Exception:
             pass
-
-
-# ---------------------------------------------------------------------------
-# Liked Songs
-# ---------------------------------------------------------------------------
 
 def _click_playlist_and_verify(
     ws: websocket.WebSocket, msg_id: int, x: int, y: int,
@@ -943,11 +903,6 @@ def _play_liked_songs() -> dict:
             ws.close()
         except Exception:
             pass
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 _SUCCESS = {
     "previous": "Went to the previous Spotify track.",

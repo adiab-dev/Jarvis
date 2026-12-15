@@ -104,18 +104,12 @@ class Tools:
                 os.remove(path)
                 return f"File deleted: '{path}'"
 
-            # ----------------------------------
-            # DIRECTORY
-            # ----------------------------------
             if not os.path.splitext(path)[1]:
                 if mode != "create":
                     return "Overwrite and append modes apply to files. Use create for folders."
                 os.makedirs(path, exist_ok=True)
                 return f"Directory created or already exists: '{path}'"
 
-            # ----------------------------------
-            # FILE
-            # ----------------------------------
             directory = os.path.dirname(path)
 
             if directory:

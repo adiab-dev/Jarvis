@@ -13,10 +13,6 @@ class Tools:
         self.index = self._load_json(self.index_file, default={})
         self.commands = self._load_json(self.commands_file, default={})
 
-    # --------------------------
-    # FILE SYSTEM
-    # --------------------------
-
     def _load_json(self, path, default):
         try:
             if os.path.exists(path):
@@ -39,10 +35,6 @@ class Tools:
 
     def _expand(self, path):
         return os.path.expandvars(path)
-
-    # --------------------------
-    # APP LAUNCHER
-    # --------------------------
 
     def _launch_app(self, name):
         if name not in self.index:
@@ -68,10 +60,6 @@ class Tools:
         except Exception as e:
             return f"{name} failed: {e}"
 
-    # --------------------------
-    # URL LAUNCHER
-    # --------------------------
-
     def _launch_url(self, url):
         try:
             url = url.strip()
@@ -87,10 +75,6 @@ class Tools:
         except Exception as e:
             return f"Failed to open {url}: {e}"
 
-    # --------------------------
-    # FOLDER LAUNCHER
-    # --------------------------
-
     def _launch_folder(self, path):
         try:
             path = self._expand(path)
@@ -104,10 +88,6 @@ class Tools:
 
         except Exception as e:
             return f"Failed to open folder {path}: {e}"
-
-    # --------------------------
-    # COMMAND SAVE
-    # --------------------------
 
     def _save_current_setup(self, setup_name):
         setup_name = setup_name.lower().replace(" ", "")
@@ -125,10 +105,6 @@ class Tools:
         self._save_json(self.commands_file, self.commands)
 
         return f"Saved setup '{setup_name}'"
-
-    # --------------------------
-    # MAIN LAUNCHER
-    # --------------------------
 
     def launcher(self, target: str) -> str:
         """
@@ -167,10 +143,6 @@ class Tools:
         cmd = target.strip()
         cmd_lower = cmd.lower()
 
-        # --------------------------
-        # SAVE APP PATH
-        # --------------------------
-
         save_app_match = re.search(
             r"save (.*?) as (c:\\.*)",
             cmd,
@@ -197,10 +169,6 @@ class Tools:
 
             return f"Saved app '{app_name}'"
 
-        # --------------------------
-        # SAVE SETUP
-        # --------------------------
-
         save_setup_match = re.search(
             r"save this as (.*)",
             cmd_lower
@@ -210,10 +178,6 @@ class Tools:
             setup_name = save_setup_match.group(1).strip()
 
             return self._save_current_setup(setup_name)
-
-        # --------------------------
-        # LAUNCH SAVED SETUP
-        # --------------------------
 
         normalized_full = (
             cmd_lower
@@ -234,10 +198,6 @@ class Tools:
 
             return "\n".join(results)
 
-        # --------------------------
-        # MULTI ITEM SPLIT
-        # --------------------------
-
         cleaned_command = cmd_lower
 
         cleaned_command = re.sub(
@@ -249,10 +209,6 @@ class Tools:
         parts = re.split(r"\s+and\s+|,", cleaned_command)
 
         results = []
-
-        # --------------------------
-        # HANDLE EACH PART
-        # --------------------------
 
         for part in parts:
             part = part.strip()
@@ -267,17 +223,9 @@ class Tools:
                 .replace("'", "")
             )
 
-            # --------------------------
-            # WEBSITE
-            # --------------------------
-
             if re.search(r"(https?://|\.com|\.net|\.org)", part):
                 results.append(self._launch_url(part))
                 continue
-
-            # --------------------------
-            # FOLDER
-            # --------------------------
 
             folder_match = re.search(
                 r"([a-zA-Z]:\\[^\s'\"]+)",
@@ -292,10 +240,6 @@ class Tools:
                 )
 
                 continue
-
-            # --------------------------
-            # APP MATCHING
-            # --------------------------
 
             matched_app = None
 
@@ -329,10 +273,6 @@ class Tools:
                 results.append(
                     f"No match for '{part}'"
                 )
-
-        # --------------------------
-        # FINAL RESULT
-        # --------------------------
 
         if not results:
             return "Nothing detected"
