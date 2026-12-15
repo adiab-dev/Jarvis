@@ -14,9 +14,18 @@
   position: fixed;
   inset: 0;
   z-index: 9998;
-  background: rgba(5, 10, 26, 0.68);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  overflow: hidden;
+  background: #050a1a;
+}
+
+.orb-backdrop-image {
+  position: absolute;
+  inset: -18px;
+  background-position: center;
+  background-size: 100% 100%;
+  background-color: #050a1a;
+  filter: blur(8px);
+  transform: scale(1.02);
 }
 
 .orb-button {
@@ -70,7 +79,6 @@
   pointer-events: none;
   transform-style: preserve-3d;
   backface-visibility: visible;
-  will-change: transform;
 }
 
 .orb-ring-axis {
@@ -81,6 +89,11 @@
   pointer-events: none;
   transform-style: preserve-3d;
   backface-visibility: visible;
+}
+
+.orb-button-moving .orb-ring,
+.orb-button-moving .orb-ring-axis,
+.orb-button-moving .orb-core {
   will-change: transform;
 }
 
@@ -92,23 +105,23 @@
   overflow: visible;
   pointer-events: none;
   user-select: none;
-  filter: grayscale(0.82) saturate(0.45) brightness(0.78) drop-shadow(0 0 5px rgba(90, 105, 125, 0.18));
+  filter: grayscale(0.82) saturate(0.45) brightness(0.78);
   opacity: 0.76;
   transition: filter 400ms ease, opacity 400ms ease;
 }
 
 .orb-button-active .orb-ring-image {
-  filter: drop-shadow(0 0 8px rgba(0, 210, 255, 0.55)) drop-shadow(0 0 22px rgba(0, 100, 255, 0.45));
+  filter: drop-shadow(0 0 8px rgba(0, 170, 230, 0.38));
   opacity: 1;
 }
 
 .orb-button-hover .orb-ring-image {
-  filter: drop-shadow(0 0 8px rgba(0, 210, 255, 0.6)) drop-shadow(0 0 22px rgba(0, 100, 255, 0.5));
+  filter: drop-shadow(0 0 8px rgba(0, 170, 230, 0.38));
   opacity: 1;
 }
 
 .orb-button-breathing .orb-ring-image {
-  filter: drop-shadow(0 0 12px rgba(0, 190, 255, 0.5)) drop-shadow(0 0 28px rgba(40, 80, 255, 0.3));
+  filter: drop-shadow(0 0 10px rgba(0, 170, 255, 0.4));
   opacity: 1;
 }
 
@@ -132,7 +145,6 @@
   place-items: center;
   border-radius: 50%;
   pointer-events: none;
-  will-change: transform;
   transform-style: preserve-3d;
 }
 
@@ -143,13 +155,13 @@
   object-fit: contain;
   pointer-events: none;
   user-select: none;
-  filter: grayscale(0.82) saturate(0.45) brightness(0.78) drop-shadow(0 0 8px rgba(0, 120, 220, 0.38));
+  filter: grayscale(0.82) saturate(0.45) brightness(0.78);
   opacity: 0.8;
   transition: filter 400ms ease, opacity 400ms ease;
 }
 
 .orb-button-active .orb-core-image {
-  filter: drop-shadow(0 0 10px rgba(0, 160, 255, 0.65));
+  filter: drop-shadow(0 0 8px rgba(0, 160, 255, 0.4));
   opacity: 1;
 }
 
@@ -177,7 +189,6 @@
   filter: blur(12px);
   opacity: 0.7;
   pointer-events: none;
-  will-change: transform, opacity;
   translate: 0 0 -4px;
 }
 

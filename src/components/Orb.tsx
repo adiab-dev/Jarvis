@@ -1,6 +1,6 @@
 
 import { type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
-import { motion, useAnimationFrame, useMotionValue, useTransform } from "framer-motion";
+import { motion, useMotionValue, useTransform } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import {
   getCurrentWindow,
@@ -8,8 +8,6 @@ import {
   cursorPosition,
   currentMonitor,
   primaryMonitor,
-  Effect,
-  EffectState,
 } from "@tauri-apps/api/window";
 import {
   PhysicalPosition,
@@ -23,6 +21,9 @@ type Phase = "idle" | "hover" | "opening" | "settling" | "breathing";
 type ScreenPosition = { x: number; y: number };
 type LogicalPosition = { left: number; top: number };
 const ORB_POSITION_KEY = "jarvis-minimized-orb-position";
+const ENTRANCE_PHASE_MS = 1500;
+const ENTRANCE_SETTLE_MS = 1550;
+const ENTRANCE_SPIN_SECONDS = 3;
 
 const win = getCurrentWindow();
 
@@ -48,7 +49,12 @@ const ringDefinitions = [
     duration: 18,
   },
 ];
-const ringDirections = [1, -1, 1, -1].sort(() => Math.random() - 0.5);
+const ringMotion = [
+  { direction: 1, revolutions: 1.35, xDirection: 1, yDirection: -1, xRevolutions: 1, yRevolutions: 2 },
+  { direction: -1, revolutions: 2.75, xDirection: -1, yDirection: 1, xRevolutions: 2, yRevolutions: 1 },
+  { direction: 1, revolutions: 1.8, xDirection: 1, yDirection: 1, xRevolutions: 1, yRevolutions: 1 },
+  { direction: -1, revolutions: 2.55, xDirection: -1, yDirection: -1, xRevolutions: 2, yRevolutions: 2 },
+];
 const ringAxes: Array<{ x: number; y: number }> = [];
 while (ringAxes.length < ringDefinitions.length) {
   const candidate = {
@@ -63,12 +69,7 @@ const rings = ringDefinitions.map((ring, index) => ({
   ...ring,
   x: Math.cos(Math.atan2(ringAxes[index].y, ringAxes[index].x)) * 8,
   y: Math.sin(Math.atan2(ringAxes[index].y, ringAxes[index].x)) * 8,
-  direction: ringDirections[index],
-  revolutions: 3.5 + Math.random() * 1.4,
-  xDirection: Math.random() < 0.5 ? -1 : 1,
-  yDirection: Math.random() < 0.5 ? -1 : 1,
-  xRevolutions: 3 + Math.floor(Math.random() * 3),
-  yRevolutions: 3 + Math.floor(Math.random() * 3),
+  ...ringMotion[index],
 }));
 
 function easedTurnProgress(progress: number) {
@@ -104,7 +105,7 @@ async function monitorForPosition(position?: ScreenPosition) {
   return (await currentMonitor()) ?? (await primaryMonitor()) ?? (monitors[0] ?? null);
 }
 
-async function minimizedPosition(savedPosition: ScreenPosition | null): Promise<ScreenPosition> {
+async function minimizedPosition(savedPosition: ScreenPosition | null) {
   const monitor = await monitorForPosition(savedPosition ?? undefined);
   if (!monitor) throw new Error("Unable to determine the current monitor.");
   const scale = monitor.scaleFactor;
@@ -116,8 +117,11 @@ async function minimizedPosition(savedPosition: ScreenPosition | null): Promise<
     y: monitor.position.y + monitor.size.height - height - margin,
   };
   return {
-    x: Math.max(monitor.position.x, Math.min(preferred.x, monitor.position.x + monitor.size.width - width)),
-    y: Math.max(monitor.position.y, Math.min(preferred.y, monitor.position.y + monitor.size.height - height)),
+    monitor,
+    position: {
+      x: Math.max(monitor.position.x, Math.min(preferred.x, monitor.position.x + monitor.size.width - width)),
+      y: Math.max(monitor.position.y, Math.min(preferred.y, monitor.position.y + monitor.size.height - height)),
+    },
   };
 }
 
@@ -129,14 +133,18 @@ function logicalPosition(position: ScreenPosition, monitor: Awaited<ReturnType<t
   };
 }
 
-async function resizeWindow(expanded: boolean, position?: ScreenPosition) {
+async function resizeWindow(
+  expanded: boolean,
+  position?: ScreenPosition,
+  selectedMonitor?: Awaited<ReturnType<typeof monitorForPosition>>,
+) {
   if (!expanded) {
-    const target = position ?? await minimizedPosition(null);
+    const target = position ?? (await minimizedPosition(null)).position;
     await invoke("shrink_window_to_position", { x: target.x, y: target.y });
     return;
   }
 
-  const monitor = (await monitorForPosition(position)) ?? (await primaryMonitor()) ?? (await currentMonitor());
+  const monitor = selectedMonitor ?? (await monitorForPosition(position)) ?? (await primaryMonitor()) ?? (await currentMonitor());
 
   if (!monitor) {
     throw new Error("Unable to determine the current monitor.");
@@ -160,86 +168,86 @@ function Ring({
   const rotateZ = useMotionValue(0);
   const velocity = useRef(0);
   const phaseStart = useRef(performance.now());
+  const entranceStart = useRef(phaseStart.current);
   const phaseRotationStart = useRef(rotateZ.get());
   const phaseRotationStartX = useRef(rotateX.get());
   const phaseRotationStartY = useRef(rotateY.get());
 
   useEffect(() => {
     phaseStart.current = performance.now();
-    phaseRotationStart.current = rotateZ.get();
-    phaseRotationStartX.current = rotateX.get();
-    phaseRotationStartY.current = rotateY.get();
-  }, [phase]);
+    if (phase === "opening") {
+      entranceStart.current = phaseStart.current;
+      phaseRotationStart.current = rotateZ.get();
+      phaseRotationStartX.current = rotateX.get();
+      phaseRotationStartY.current = rotateY.get();
+    } else if (phase !== "settling") {
+      phaseRotationStart.current = rotateZ.get();
+      phaseRotationStartX.current = rotateX.get();
+      phaseRotationStartY.current = rotateY.get();
+    }
+    if (phase === "idle" || phase === "hover") {
+      velocity.current = 0;
+      rotateX.set(x);
+      rotateY.set(y);
+      return;
+    }
 
-  useAnimationFrame((time, delta) => {
-    // useAnimationFrame's `time` is relative to the component's animation loop;
-    // phaseStart is a performance timestamp. Keep both on the same clock.
-    const elapsed = (performance.now() - phaseStart.current) / 1000;
-    const lowSpeed = duration / 4;
-    let targetSpeed = phase === "idle" ? 0 : lowSpeed;
+    let frame = 0;
+    let previousTime = 0;
+    const update = (time: number) => {
+      frame = window.requestAnimationFrame(update);
 
-    if (phase === "hover") targetSpeed = duration / 0.4;
-    if (phase === "settling" || phase === "opening") {
-      const progress = Math.min(Math.max(elapsed / 6.5, 0), 1);
-      let speedProgress: number;
+      const delta = previousTime ? time - previousTime : 1000 / 60;
+      previousTime = time;
+      const elapsed = (time - (phase === "opening" || phase === "settling" ? entranceStart.current : phaseStart.current)) / 1000;
+      const lowSpeed = duration / 4;
+      let targetSpeed = lowSpeed;
+      const entranceProgress = Math.min(Math.max(elapsed / ENTRANCE_SPIN_SECONDS, 0), 1);
 
-      if (progress < 0.2) {
-        const ramp = progress / 0.2;
-        speedProgress = 1.25 * ramp;
-      } else if (progress < 0.8) {
-        speedProgress = 1.25;
-      } else {
-        const ramp = (progress - 0.8) / 0.2;
-        speedProgress = 1.25 * (1 - ramp);
-      }
-
-      targetSpeed = revolutions * 360 * speedProgress / 6.5;
-      velocity.current = targetSpeed;
-      rotateZ.set(
-        phaseRotationStart.current + direction * revolutions * 360 * easedTurnProgress(progress),
-      );
-    } else {
-      if (phase === "idle") {
-        velocity.current = 0;
+      if (phase === "settling" || phase === "opening") {
+        let speedProgress: number;
+        if (entranceProgress < 0.2) {
+          speedProgress = 1.25 * (entranceProgress / 0.2);
+        } else if (entranceProgress < 0.8) {
+          speedProgress = 1.25;
+        } else {
+          speedProgress = 1.25 * (1 - (entranceProgress - 0.8) / 0.2);
+        }
+        targetSpeed = revolutions * 360 * speedProgress / ENTRANCE_SPIN_SECONDS;
+        velocity.current = targetSpeed;
+        rotateZ.set(
+          phaseRotationStart.current + direction * revolutions * 360 * easedTurnProgress(entranceProgress),
+        );
       } else {
         const speedBlend = 1 - Math.exp(-Math.max(delta, 0) / 500);
         velocity.current += (targetSpeed - velocity.current) * speedBlend;
         rotateZ.set(rotateZ.get() + direction * velocity.current * (delta / 1000));
       }
-    }
 
-    let targetX = x;
-    let targetY = y;
-    if (phase === "settling" || phase === "opening") {
-      const tumbleProgress = easedTurnProgress(Math.min(Math.max(elapsed / 5.2, 0), 1));
-      if (elapsed <= 5.2) {
+      let targetX = x;
+      let targetY = y;
+      if (phase === "settling" || phase === "opening") {
+        const tumbleProgress = easedTurnProgress(entranceProgress);
         targetX = phaseRotationStartX.current + xDirection * xRevolutions * 360 * tumbleProgress;
         targetY = phaseRotationStartY.current + yDirection * yRevolutions * 360 * tumbleProgress;
-      } else {
-        const flatten = Math.min((elapsed - 5.2) / 1.3, 1);
-        const flattenEase = flatten * flatten * (3 - 2 * flatten);
-        targetX = phaseRotationStartX.current * (1 - flattenEase);
-        targetY = phaseRotationStartY.current * (1 - flattenEase);
+      } else if (phase === "breathing") {
+        targetX = Math.sin(time / 3200) * 1.5;
+        targetY = Math.cos(time / 3500) * 1.5;
       }
-    } else if (phase === "hover") {
-      targetX = x + Math.sin(time / 1500) * 6;
-      targetY = y + Math.cos(time / 1700) * 6;
-    } else if (phase === "breathing") {
-      targetX = Math.sin(time / 2600) * 3;
-      targetY = Math.cos(time / 2900) * 3;
-    }
-    if (phase === "settling" || phase === "opening") {
-      rotateX.set(targetX);
-      rotateY.set(targetY);
-    } else if (phase === "idle") {
-      rotateX.set(x);
-      rotateY.set(y);
-    } else {
-      const axisBlend = 1 - Math.exp(-Math.max(delta, 0) / (phase === "hover" ? 90 : phase === "breathing" ? 180 : 650));
-      rotateX.set(rotateX.get() + (targetX - rotateX.get()) * axisBlend);
-      rotateY.set(rotateY.get() + (targetY - rotateY.get()) * axisBlend);
-    }
-  });
+
+      if (phase === "settling" || phase === "opening") {
+        rotateX.set(targetX);
+        rotateY.set(targetY);
+      } else {
+        const axisBlend = 1 - Math.exp(-Math.max(delta, 0) / 220);
+        rotateX.set(rotateX.get() + (targetX - rotateX.get()) * axisBlend);
+        rotateY.set(rotateY.get() + (targetY - rotateY.get()) * axisBlend);
+      }
+    };
+
+    frame = window.requestAnimationFrame(update);
+    return () => window.cancelAnimationFrame(frame);
+  }, [phase, duration, direction, revolutions, x, y, xDirection, yDirection, xRevolutions, yRevolutions, rotateX, rotateY, rotateZ]);
 
   return (
     <motion.div
@@ -263,6 +271,7 @@ function Ring({
 
 export default function Orb() {
   const [expanded, setExpanded] = useState(false);
+  const [backdropSnapshot, setBackdropSnapshot] = useState<string | null>(null);
   const [mode, setMode] = useState<"voice" | "keyboard">("voice");
   const [conversationStarted, setConversationStarted] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -485,8 +494,8 @@ export default function Orb() {
     if (!expanded || phase !== "settling") return;
 
     const timer = window.setTimeout(() => {
-      setPhase("breathing");
-    }, 6500);
+      setPhase("idle");
+    }, ENTRANCE_SETTLE_MS);
 
     return () => window.clearTimeout(timer);
   }, [expanded, phase]);
@@ -497,7 +506,7 @@ export default function Orb() {
       openingRef.current = false;
       setPhase("settling");
       setOpening(false);
-    }, 1400);
+    }, ENTRANCE_PHASE_MS);
     return () => window.clearTimeout(timer);
   }, [expanded, opening]);
 
@@ -516,19 +525,30 @@ export default function Orb() {
       await positionSavePromiseRef.current?.catch(() => undefined);
       const actual = await win.outerPosition();
       const preferredPosition = latestWindowPositionRef.current ?? savedPositionRef.current ?? { x: actual.x, y: actual.y };
-      const position = await minimizedPosition(preferredPosition);
+      const { position, monitor } = await minimizedPosition(preferredPosition);
       localStorage.setItem(ORB_POSITION_KEY, JSON.stringify(position));
       savedPositionRef.current = position;
       activeMinimizedPositionRef.current = position;
       setSavedPosition(position);
-      const monitor = await monitorForPosition(position);
-      if (!monitor) throw new Error("Unable to determine the current monitor.");
       setOpeningFrom(logicalPosition(position, monitor));
       setExpandedViewport({
         width: monitor.size.width / monitor.scaleFactor,
         height: monitor.size.height / monitor.scaleFactor,
       });
-      await resizeWindow(true, position);
+      let snapshot: string | null = null;
+      try {
+        const encoded = await invoke<string>("capture_monitor_background", {
+          x: monitor.position.x,
+          y: monitor.position.y,
+          width: monitor.size.width,
+          height: monitor.size.height,
+        });
+        snapshot = `data:image/png;base64,${encoded}`;
+      } catch (error) {
+        console.error("Could not capture the desktop background:", error);
+      }
+      setBackdropSnapshot(snapshot);
+      await resizeWindow(true, position, monitor);
       expandedRef.current = true;
       setExpanded(true);
       setOrbVisible(true);
@@ -543,12 +563,6 @@ export default function Orb() {
       return;
     }
 
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
-    await win.setEffects({
-      effects: [Effect.Acrylic],
-      state: EffectState.Active,
-      color: [18, 28, 48, 190],
-    }).catch((error) => console.error("Could not apply the glass effect:", error));
     openingSetupReadyRef.current = true;
   }
 
@@ -561,8 +575,7 @@ export default function Orb() {
       }
       if (!expandedRef.current) return;
 
-      const position = await minimizedPosition(activeMinimizedPositionRef.current ?? savedPositionRef.current);
-      const monitor = await monitorForPosition(position);
+      const { position, monitor } = await minimizedPosition(activeMinimizedPositionRef.current ?? savedPositionRef.current);
       setClosingAt(logicalPosition(position, monitor));
       closingRef.current = true;
       setClosing(true);
@@ -571,9 +584,7 @@ export default function Orb() {
       setConversationStarted(false);
       speechLevel.set(0);
       setPhase("idle");
-      await win.clearEffects().catch(console.error);
-
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
       setOrbVisible(false);
       await resizeWindow(false, position);
       activeMinimizedPositionRef.current = position;
@@ -609,8 +620,13 @@ export default function Orb() {
           className="orb-backdrop"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ duration: 1.4, ease: "easeOut" }}
-        />
+          transition={{ duration: opening ? 0.2 : 0.25, ease: "easeOut" }}
+        >
+          <div
+            className="orb-backdrop-image"
+            style={backdropSnapshot ? { backgroundImage: `linear-gradient(rgba(5, 10, 26, 0.68), rgba(5, 10, 26, 0.68)), url("${backdropSnapshot}")` } : undefined}
+          />
+        </motion.div>
       )}
 
       <motion.div
@@ -634,7 +650,7 @@ export default function Orb() {
             : { left: 20, top: 20, x: 0, y: 0, width: 112, height: 112 }),
         }}
         transition={{
-          duration: !orbVisible && !closing && !opening ? 0 : 1.4,
+          duration: !orbVisible && !closing && !opening ? 0 : opening ? ENTRANCE_PHASE_MS / 1000 : closing ? 0.35 : ENTRANCE_PHASE_MS / 1000,
           ease: [0.22, 1, 0.36, 1],
         }}
         onHoverStart={handleHoverStart}
@@ -643,7 +659,7 @@ export default function Orb() {
         <motion.button
           ref={orbButtonRef}
           type="button"
-          className={`orb-button ${phase !== "idle" ? "orb-button-active" : ""} ${phase === "hover" ? "orb-button-hover" : ""} ${phase === "breathing" ? "orb-button-breathing" : ""}`}
+          className={`orb-button ${phase !== "idle" || expanded ? "orb-button-active" : ""} ${phase !== "idle" && phase !== "hover" ? "orb-button-moving" : ""} ${phase === "hover" ? "orb-button-hover" : ""} ${phase === "breathing" ? "orb-button-breathing" : ""}`}
           aria-label="Open Jarvis"
           onClick={(event) => {
             event.stopPropagation();
@@ -667,7 +683,7 @@ export default function Orb() {
             height: expanded ? (mode === "keyboard" ? (conversationStarted ? compactOrbSize : 350) : 440) : 112,
           }}
           transition={{
-            duration: 1.4,
+            duration: opening ? ENTRANCE_PHASE_MS / 1000 : 0.35,
             ease: [0.22, 1, 0.36, 1],
           }}
         >
