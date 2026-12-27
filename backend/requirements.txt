@@ -7,3 +7,5 @@ google-api-python-client
 google-auth-oauthlib
 websocket-client
 requests
+PyYAML
+pypdf

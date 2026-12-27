@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 backend/.venv/
+backend/data/
+examples
 backend/data/google/token_*.json
 __pycache__/
 *.py[cod]

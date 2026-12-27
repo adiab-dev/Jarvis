@@ -26,7 +26,7 @@
   align-items: center;
   gap: 12px;
   min-height: 58px;
-  padding: 7px 9px 7px 20px;
+  padding: 7px 9px 7px 8px;
   border: 1px solid rgba(41, 157, 255, 0.9);
   border-radius: 19px;
   background: transparent !important;
@@ -35,6 +35,64 @@
   backdrop-filter: none;
   box-shadow: none;
 }
+
+.chat-composer .chat-add-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.chat-add-button svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.chat-composer .chat-add-button:hover:not(:disabled) { box-shadow: none; background: rgba(31, 118, 194, 0.12); }
+
+.chat-add-container { position: relative; }
+.chat-add-menu {
+  position: absolute;
+  bottom: 12px;
+  left: 0;
+  width: min(280px, calc(100vw - 48px));
+  padding: 10px;
+  border: 1px solid rgba(41, 157, 255, 0.8);
+  border-radius: 15px;
+  background: #081321;
+  color: #d7f3ff;
+  box-shadow: 0 10px 35px #0008;
+}
+.chat-add-menu button, .chat-context-items button {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.chat-add-menu button:hover, .chat-add-menu button[aria-pressed="true"] { background: #16344e; }
+.chat-skill-heading { padding: 10px 10px 4px; border-top: 1px solid #24445e; font-size: 11px; color: #8ddcff; }
+.chat-skill-list {
+  max-height: 160px;
+  overflow-y: auto;
+  background: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: #299dff transparent;
+}
+.chat-skill-list::-webkit-scrollbar { width: 5px; }
+.chat-skill-list::-webkit-scrollbar-track { background: transparent; }
+.chat-skill-list::-webkit-scrollbar-thumb { background: #299dff; border-radius: 8px; }
+.chat-skill-list::-webkit-scrollbar-thumb:hover { background: #66c7ff; }
+@supports selector(::-webkit-scrollbar) {
+  .chat-skill-list { scrollbar-width: auto; scrollbar-color: auto; }
+}
+.chat-skill-list span { display: block; padding: 8px 10px; font-size: 12px; }
+.chat-context-items { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; color: #b9eaff; }
+.chat-context-items button { width: auto; border: 1px solid #29648d; background: #081321; overflow-wrap: anywhere; }
 
 .chat-composer textarea {
   display: block;
@@ -215,6 +273,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.chat-message-context { display: block; margin-top: 6px; color: #8ddcff; font-size: 11px; }
 
 .chat-message-assistant p {
   color: #8ddcff;

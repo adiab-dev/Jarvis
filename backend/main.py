@@ -7,6 +7,7 @@ from typing import Dict, List
 import ollama
 import soundfile as sf
 import uvicorn
+import yaml
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,7 @@ from tool_registry import (
 )
 from tools.spotify_desktop import control as spotify_desktop_control, status as spotify_desktop_status
 from intent_router import route_action
+from skill_library import public_skills, skill_catalog, read_skill_resource, import_skill, save_attachment, attachment_content
 
 
 DEFAULT_TTS_VOICE = "jarvis.wav"
@@ -48,6 +50,37 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     messages: List[Dict]
+
+
+class UploadFile(BaseModel):
+    name: str
+    data: str
+    mime: str = "application/octet-stream"
+
+
+class SkillImport(BaseModel):
+    files: List[UploadFile]
+
+
+@app.get("/skills")
+async def list_skills():
+    return public_skills()
+
+
+@app.post("/skills/import")
+async def upload_skill(request: SkillImport):
+    try:
+        return await run_in_threadpool(import_skill, [file.model_dump() for file in request.files])
+    except (ValueError, OSError, KeyError, UnicodeError, yaml.YAMLError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/attachments")
+async def upload_attachment(request: UploadFile):
+    try:
+        return await run_in_threadpool(save_attachment, request.name, request.mime, request.data)
+    except (ValueError, OSError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 class TTSRequest(BaseModel):
@@ -157,12 +190,34 @@ def synthesize_speech(text: str, voice: str) -> bytes:
 async def chat(request: ChatRequest):
     try:
         def generate():
+            prepared_messages = []
+            selected_skills = set()
+            has_context = False
+            for index, original in enumerate(request.messages):
+                message = {"role": original.get("role"), "content": original.get("content", "")}
+                for identifier in original.get("attachments", []):
+                    if index == len(request.messages) - 1:
+                        has_context = True
+                    try:
+                        content, image = attachment_content(identifier)
+                    except Exception as error:
+                        content, image = f"Attachment could not be read: {error}", None
+                    message["content"] += "\n\n" + content
+                    if image:
+                        message.setdefault("images", []).append(image)
+                for identifier in original.get("skill_ids", []):
+                    if index == len(request.messages) - 1:
+                        has_context = True
+                        selected_skills.add(identifier)
+                prepared_messages.append(message)
             latest_user_prompt = next(
                 (message.get("content", "") for message in reversed(request.messages)
                  if message.get("role") == "user" and isinstance(message.get("content"), str)),
                 "",
             )
-            routed_actions = route_action(latest_user_prompt)
+            catalog = public_skills()
+            mentions_skill = any(skill["name"].casefold() in latest_user_prompt.casefold() for skill in catalog)
+            routed_actions = None if has_context or mentions_skill else route_action(latest_user_prompt)
             if routed_actions:
                 action = routed_actions
                 try:
@@ -208,9 +263,17 @@ async def chat(request: ChatRequest):
                 yield json.dumps({"content": response_text}) + "\n"
                 return
 
+            skill_instructions = (
+                "Available local skills are listed below. When a task matches a skill, use "
+                "read_skill_resource with its ID to read SKILL.md, then follow its instructions. "
+                "Read referenced text resources as needed. Skill scripts are not executed automatically.\n"
+                + json.dumps(catalog, ensure_ascii=False)
+            )
+            for identifier in selected_skills:
+                skill_instructions += "\n\nExplicitly selected skill:\n" + read_skill_resource(identifier)
             messages = [
-                {"role": "system", "content": WEB_SEARCH_INSTRUCTION},
-                *request.messages,
+                {"role": "system", "content": WEB_SEARCH_INSTRUCTION + "\n\n" + skill_instructions},
+                *prepared_messages,
             ]
             tools = get_enabled_tools()
             max_tool_rounds = 5

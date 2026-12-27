@@ -3,6 +3,32 @@ Jarvis is kind of a pet project of mine. Its aim is to make client side automati
 
 # Tauri + React + Typescript
 
+## Chat attachments and skills
+
+Open the expanded Jarvis window and switch to keyboard mode with Ctrl+K. The
+**+** beside the message box opens the attachment and skill menu. Upload images
+or files, import a `SKILL.md` file or an entire skill folder, or select an
+installed skill for the next message. Imported skills and attachments are stored
+locally under `backend/data/jarvis/`.
+
+Jarvis discovers `*/SKILL.md` in the project's and user's `.claude/skills`,
+`.agents/skills`, and `.codex/skills` directories, plus `$CODEX_HOME/skills` when
+configured. Each skill needs YAML front matter with `name` and `description`.
+Jarvis supplies descriptions to the model, which can read instructions and
+referenced text files on demand. Selecting a skill explicitly loads its
+instructions. Skill scripts are stored with imported folders but are not run
+automatically. Existing Claude or Codex tool-specific features are not emulated.
+
+Install the updated backend dependencies and restart Jarvis after updating.
+
+```powershell
+python -m pip install -r backend/requirements.txt
+```
+
+Use a vision-capable Ollama model for image understanding. Text files, PDFs and
+DOCX files are supplied as text, up to 60,000 characters per file. Other binary
+formats have no text preview. Each uploaded file is limited to 10 MB.
+
 This template should help get you started developing with Tauri, React and Typescript in Vite.
 
 ## Recommended IDE Setup

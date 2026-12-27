@@ -2,10 +2,31 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "re
 import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import "./ChatPanel.css";
 
-type Message = { id: string; role: "user" | "assistant"; content: string };
+type Message = { id: string; role: "user" | "assistant"; content: string; attachments?: string[]; skill_ids?: string[]; contextLabels?: string[] };
+type Skill = { id: string; name: string; description: string };
+type Attachment = { id: string; name: string; mime: string };
 type ToolConfirmation = { approval_id: string; path: string; mode: string; content?: string };
 
 const API_URL = "http://127.0.0.1:8008";
+
+async function encodeFile(file: File) {
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(new Error("Could not read the file."));
+    reader.readAsDataURL(file);
+  });
+  return { name: file.webkitRelativePath || file.name, mime: file.type || "application/octet-stream", data };
+}
+
+async function postUpload<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Upload failed.");
+  return result as T;
+}
 
 export default function ChatPanel({
   visible,
@@ -28,6 +49,18 @@ export default function ChatPanel({
   const [thinkingVisible, setThinkingVisible] = useState(false);
   const [toolConfirmation, setToolConfirmation] = useState<ToolConfirmation | null>(null);
   const [approvalSending, setApprovalSending] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const imageInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const skillInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const flightRef = useRef<HTMLElement>(null);
@@ -79,6 +112,47 @@ export default function ChatPanel({
   }, [visible]);
 
   useEffect(() => () => audioCleanupRef.current(), []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuRef.current?.querySelector<HTMLButtonElement>(".chat-add-menu button")?.focus();
+    void fetch(`${API_URL}/skills`).then(async response => {
+      if (!response.ok) throw new Error("Could not load skills.");
+      setSkills(await response.json() as Skill[]);
+    }).catch(() => setUploadError("Could not load local skills."));
+    const close = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node) && !addButtonRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setMenuOpen(false); addButtonRef.current?.focus(); }
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
+  }, [menuOpen]);
+
+  async function uploadFiles(files: FileList | null, asSkill = false) {
+    if (!files?.length) return;
+    setUploading(true);
+    setUploadError("");
+    setMenuOpen(false);
+    try {
+      const list = Array.from(files);
+      if (list.some(file => file.size > 10 * 1024 * 1024)) throw new Error("Each file must be 10 MB or smaller.");
+      if (asSkill) {
+        const result = await postUpload<Skill[]>("/skills/import", { files: await Promise.all(list.map(encodeFile)) });
+        setSkills(result);
+      } else {
+        for (const file of list) {
+          const encoded = await encodeFile(file);
+          const result = await postUpload<Attachment>("/attachments", { ...encoded, name: file.name });
+          setAttachments(current => [...current, result]);
+        }
+      }
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "Upload failed.");
+    } finally { setUploading(false); }
+  }
 
   function resizeTextarea(value: string) {
     const textarea = textareaRef.current;
@@ -153,16 +227,21 @@ export default function ChatPanel({
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const text = input.trim();
-    if (!text || sending) return;
+    const text = input.trim() || (attachments.length || selectedSkills.length ? "Use the attached context." : "");
+    if (!text || sending || uploading) return;
 
-    const userMessage: Message = { id: crypto.randomUUID(), role: "user", content: text };
+    const userMessage: Message = { id: crypto.randomUUID(), role: "user", content: text,
+      attachments: attachments.map(file => file.id), skill_ids: selectedSkills,
+      contextLabels: [...attachments.map(file => file.name), ...selectedSkills.map(id => `Skill: ${skills.find(skill => skill.id === id)?.name ?? id}`)] };
     const history = [...messages, userMessage];
     const assistantMessage: Message = { id: crypto.randomUUID(), role: "assistant", content: "" };
     setPendingMessage(userMessage);
     setMessages([...history, assistantMessage]);
     setThinkingVisible(false);
     resizeTextarea("");
+    setAttachments([]);
+    setSelectedSkills([]);
+    setMenuOpen(false);
     setSending(true);
 
     try {
@@ -184,7 +263,7 @@ export default function ChatPanel({
       setBorderSize({ width: landingRect.width, height: landingRect.height });
       setDrawBorder(true);
       const landingAnimation = flightControls.start({
-        x: landingRect.left - flightRect.left,
+        x: landingRect.right - flightRect.right,
         y: landingRect.top - flightRect.top,
         width: landingRect.width,
         transition: { duration: 1.4, ease: [0.22, 1, 0.36, 1] },
@@ -199,7 +278,7 @@ export default function ChatPanel({
       const response = await fetch(`${API_URL}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history.map(({ role, content }) => ({ role, content })) }),
+        body: JSON.stringify({ messages: history.map(({ role, content, attachments, skill_ids }) => ({ role, content, attachments, skill_ids })) }),
       });
       if (!response.ok) throw new Error(`Chat request failed (${response.status})`);
       if (!response.body) throw new Error("The chat service did not return a response stream.");
@@ -322,7 +401,9 @@ export default function ChatPanel({
                       initial={{ clipPath: "inset(0 100% 0 0)", opacity: 0 }}
                       animate={{ clipPath: "inset(0 0% 0 0)", opacity: 1 }}
                       transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-                    >{message.content || "Thinking…"}</motion.p>
+                    >{message.content || "Thinking…"}
+                      {!!message.contextLabels?.length && <span className="chat-message-context">{message.contextLabels.join(" · ")}</span>}
+                    </motion.p>
                   )}
                 </motion.article>
               ))}
@@ -340,9 +421,11 @@ export default function ChatPanel({
             animate={flightControls}
             style={{ marginLeft: "auto" }}
           >
-            <p>{pendingMessage.content}</p>
+            <p>{pendingMessage.content}
+              {!!pendingMessage.contextLabels?.length && <span className="chat-message-context">{pendingMessage.contextLabels.join(" · ")}</span>}
+            </p>
             {drawBorder && (
-              <svg className="chat-border-draw" viewBox={`0 0 ${borderSize.width} ${borderSize.height}`} aria-hidden="true">
+              <svg className="chat-border-draw" viewBox={`0 0 ${borderSize.width} ${borderSize.height}`} preserveAspectRatio="none" aria-hidden="true">
                 <path d={`M 16.5 0.5 H ${borderSize.width - 16.5} Q ${borderSize.width - 0.5} 0.5 ${borderSize.width - 0.5} 16.5 V ${borderSize.height - 5.5} Q ${borderSize.width - 0.5} ${borderSize.height - 0.5} ${borderSize.width - 5.5} ${borderSize.height - 0.5} H 16.5 Q 0.5 ${borderSize.height - 0.5} 0.5 ${borderSize.height - 16.5} V 16.5 Q 0.5 0.5 16.5 0.5 Z`} pathLength="1000" />
               </svg>
             )}
@@ -368,6 +451,32 @@ export default function ChatPanel({
       )}
 
       <div className="chat-composer-wrap">
+        <div className="chat-add-container" ref={menuRef}>
+          {menuOpen && <div className="chat-add-menu" aria-label="Add to chat">
+            <button type="button" onClick={() => imageInput.current?.click()}>Upload image</button>
+            <button type="button" onClick={() => fileInput.current?.click()}>Upload files</button>
+            <button type="button" onClick={() => skillInput.current?.click()}>Add skill from SKILL.md</button>
+            <button type="button" onClick={() => folderInput.current?.click()}>Add skill folder</button>
+            <div className="chat-skill-heading">Local skills</div>
+            <div className="chat-skill-list">
+              {skills.length === 0 && <span>No local skills found</span>}
+              {skills.map(skill => <button type="button" key={skill.id} title={skill.description}
+                aria-pressed={selectedSkills.includes(skill.id)} onClick={() => {
+                  setSelectedSkills(current => current.includes(skill.id) ? current.filter(id => id !== skill.id) : [...current, skill.id]);
+                }}>{selectedSkills.includes(skill.id) ? "✓ " : ""}{skill.name}</button>)}
+            </div>
+          </div>}
+          <input hidden type="file" ref={imageInput} accept="image/png,image/jpeg,image/webp" multiple onChange={event => { void uploadFiles(event.target.files); event.target.value = ""; }} />
+          <input hidden type="file" ref={fileInput} multiple onChange={event => { void uploadFiles(event.target.files); event.target.value = ""; }} />
+          <input hidden type="file" ref={skillInput} accept=".md" onChange={event => { void uploadFiles(event.target.files, true); event.target.value = ""; }} />
+          <input hidden type="file" ref={folderInput} {...{ webkitdirectory: "" }} multiple onChange={event => { void uploadFiles(event.target.files, true); event.target.value = ""; }} />
+        </div>
+        {(attachments.length > 0 || selectedSkills.length > 0 || uploading || uploadError) && <div className="chat-context-items">
+          {attachments.map(file => <button type="button" key={file.id} onClick={() => setAttachments(current => current.filter(item => item.id !== file.id))}>{file.name} ×</button>)}
+          {selectedSkills.map(id => <button type="button" key={id} onClick={() => setSelectedSkills(current => current.filter(item => item !== id))}>Skill: {skills.find(skill => skill.id === id)?.name ?? id} ×</button>)}
+          {uploading && <span>Uploading…</span>}
+          {uploadError && <button type="button" role="alert" onClick={() => setUploadError("")}>{uploadError} ×</button>}
+        </div>}
         <motion.form
           className="chat-composer"
           onSubmit={sendMessage}
@@ -377,6 +486,10 @@ export default function ChatPanel({
             : { clipPath: "inset(0 100% 0 0)", opacity: 0 }}
           transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
         >
+          <button ref={addButtonRef} type="button" className="chat-add-button" aria-label="Add images, files or skills" aria-expanded={menuOpen}
+            disabled={sending || uploading} onClick={() => setMenuOpen(open => !open)}>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5v13M2.5 9h13" /></svg>
+          </button>
           <motion.textarea
             ref={textareaRef}
             rows={1}
@@ -394,7 +507,7 @@ export default function ChatPanel({
             aria-label="Message Jarvis"
             disabled={sending}
           />
-          <button type="submit" disabled={sending || !input.trim()} aria-label="Send message">
+          <button type="submit" disabled={sending || uploading || (!input.trim() && !attachments.length && !selectedSkills.length)} aria-label="Send message">
             {sending ? "…" : "↑"}
           </button>
         </motion.form>

@@ -23,11 +23,23 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 ENABLED_TOOL_NAMES = {
+    "read_skill_resource",
     "launch_app",
     "manage_files_and_folders",
     "tavily_web_search",
     "spotify_control",
 }
+
+
+def read_skill_resource(skill_id: str, resource: str = "SKILL.md") -> str:
+    """Read a local skill's instructions or a text resource before following it.
+
+    Args:
+        skill_id: ID from the available skills catalog.
+        resource: Relative path within the skill folder, default SKILL.md.
+    """
+    from skill_library import read_skill_resource as read_resource
+    return read_resource(skill_id, resource)
 
 _pending_approvals: dict[str, dict] = {}
 _approval_lock = threading.Lock()
@@ -196,6 +208,7 @@ def spotify_control(action: str, query: str = "") -> str:
 
 
 TOOL_FUNCTIONS: dict[str, Callable] = {
+    "read_skill_resource": read_skill_resource,
     "launch_app": launch_app,
     "manage_files_and_folders": manage_files_and_folders,
     "list_important_emails": list_important_emails,
