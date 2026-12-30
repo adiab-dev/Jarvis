@@ -87,7 +87,7 @@ function startStrataChild(label, command, args, cwd) {
   });
 }
 
-const existingModel = await responds(`${process.env.STRATA_API_URL}/v1/models`);
+const existingModel = await responds(`${process.env.STRATA_API_URL}/health`);
 if (!existingModel) {
   try {
     const model = strataModelCommand(projectRoot, apiPort);
@@ -96,7 +96,7 @@ if (!existingModel) {
     console.error(error.message);
     process.exit(1);
   }
-} else if (!existingModel.data?.some(model => model.id === process.env.STRATA_MODEL_ID)) {
+} else if (existingModel.service !== "strata" || existingModel.model !== process.env.STRATA_MODEL_ID) {
   console.error(`A different model is already serving at ${process.env.STRATA_API_URL}.`);
   process.exit(1);
 }

@@ -307,12 +307,11 @@
 
 .spotify-mini-track {
   width: 100%;
-  overflow: hidden;
   color: rgba(239, 255, 246, 0.82);
   font-size: 11px;
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .spotify-mini-controls { display: flex; align-items: center; gap: 12px; }

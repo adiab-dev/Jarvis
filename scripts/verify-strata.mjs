@@ -20,10 +20,18 @@ try {
   for (let i = 0; i < 150 && !exited; i++) {
     await new Promise(resolve => setTimeout(resolve, 2000));
     let response;
-    try { response = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(1000) }); }
+    try { response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) }); }
     catch { continue; }
     if (!response.ok) continue;
-    console.log("Models:", await response.text());
+    const health = await response.json();
+    console.log("Initial health:", health);
+    if (health.loaded !== false) throw new Error("Expected the model to start unloaded");
+    const load = await fetch(`http://127.0.0.1:${port}/v1/load`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "qwen4-35b-a3b" }),
+    });
+    console.log("Load:", load.status, await load.text());
+    if (!load.ok) throw new Error("Model load failed");
     const completion = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "Reply with hello." }],

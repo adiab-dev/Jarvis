@@ -48,5 +48,5 @@ export function strataModelCommand(projectRoot, port) {
   }, null, 2));
   return { command: python, cwd: join(home, "control"),
     args: ["-m", "serve.server", "--engine", "strata", "--config", config,
-      "--host", "127.0.0.1", "--port", String(port), "--no-api-key"] };
+      "--host", "127.0.0.1", "--port", String(port), "--no-api-key", "--lazy"] };
 }

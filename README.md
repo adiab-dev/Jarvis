@@ -37,7 +37,9 @@ This template should help get you started developing with Tauri, React and Types
 
 ## Strata model and web search
 
-Run `jarvis.bat` to start Jarvis with the headless Strata model API and search.
+Run `jarvis.bat` to start Jarvis with the headless Strata API and search.
+Strata starts with the model unloaded. Use the **Load** button above the chat
+input to load Qwen4. Intent-router actions remain available before loading.
 The launcher uses your installed Strata components and prepared Qwen4
 GSQ-RCO-IQ3_XXS pack. It does not download another model or start the Strata
 desktop interface. The API defaults to port 18008 and search to 8793.

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict, List
 
 import strata_client
+import model_manager
 import soundfile as sf
 import uvicorn
 import yaml
@@ -41,6 +42,16 @@ WEB_SEARCH_INSTRUCTION = (
 )
 
 app = FastAPI(title="Pocket Jarvis Backend")
+
+
+@app.on_event("startup")
+def start_model_watchdog():
+    model_manager.start_watchdog()
+
+
+@app.on_event("shutdown")
+def stop_model_watchdog():
+    model_manager.stop_watchdog()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -60,6 +71,16 @@ class ChatRequest(BaseModel):
 async def reasoning_settings():
     effort = os.environ.get("STRATA_REASONING_DEFAULT", "off")
     return {"default": effort if effort in ("off", "low", "high", "xhigh") else "off"}
+
+
+@app.get("/model/status")
+def get_model_status():
+    return model_manager.model_status()
+
+
+@app.post("/model/load", status_code=202)
+def load_model():
+    return model_manager.start_loading()
 
 
 _requests = {}
@@ -293,9 +314,14 @@ async def chat(request: ChatRequest):
                         "already exists", "overwrite and append modes apply",
                         "did not approve", "approval is required",
                     )
-                    response_text = result if any(marker in result.lower() for marker in failures) else action.description
+                    response_text = result if action.tool == "strata_web_search" or any(marker in result.lower() for marker in failures) else action.description
                     yield json.dumps({"activity": {"name": action.tool, "status": "finished", "detail": result[:2000]}}) + "\n"
                     yield json.dumps({"content": ("\n" if index else "") + response_text}) + "\n"
+                return
+
+            # Tool-only routes above remain available without loading the model.
+            if model_manager.model_status()["state"] != "loaded":
+                yield json.dumps({"content": "Model unloaded. Load the model to answer your prompt"}) + "\n"
                 return
 
             skill_instructions = (
@@ -318,10 +344,11 @@ async def chat(request: ChatRequest):
                     return
                 yield json.dumps({"activity": {"name": "Model", "status": "running", "detail": "Generating response"}}) + "\n"
                 try:
-                    content_parts, tool_calls = strata_client.chat(
-                        messages, tools if round_number < max_tool_rounds else [], cancelled,
-                        reasoning_effort=request.reasoning_effort,
-                    )
+                    with model_manager.model_activity():
+                        content_parts, tool_calls = strata_client.chat(
+                            messages, tools if round_number < max_tool_rounds else [], cancelled,
+                            reasoning_effort=request.reasoning_effort,
+                        )
                 except InterruptedError:
                     return
                 except Exception as error:

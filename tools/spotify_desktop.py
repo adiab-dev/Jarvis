@@ -222,7 +222,9 @@ def _wait_for_spotify_ready(timeout: float) -> bool:
     probe = r"""
     (() => {
         const input = document.querySelector('[data-testid="search-input"]');
-        const player = document.querySelector('[data-testid="now-playing-widget"]')
+        const player = document.querySelector('[data-testid="now-playing-bar"]')
+            || document.querySelector('[data-testid="now-playing-widget-v2"]')
+            || document.querySelector('[data-testid="now-playing-widget"]')
             || document.querySelector('footer');
         return { ready: !!(input && player) };
     })()
@@ -264,7 +266,9 @@ def _ensure_cdp(allow_launch_when_closed: bool) -> str | None:
 
 _STATUS_JS = r"""
 (() => {
-    const playerBar = document.querySelector('[data-testid="now-playing-widget"]')
+    const playerBar = document.querySelector('[data-testid="now-playing-bar"]')
+        || document.querySelector('[data-testid="now-playing-widget-v2"]')
+        || document.querySelector('[data-testid="now-playing-widget"]')
         || document.querySelector('footer');
     if (!playerBar) return { hasPlayer: false };
 
@@ -277,16 +281,20 @@ _STATUS_JS = r"""
         || playerBar.querySelector('a[href*="/artist/"]');
     const artist = artistEl ? (artistEl.textContent || '').trim() : '';
 
-    const playBtn = document.querySelector('[data-testid="control-button-playpause"]');
+    const playBtn = document.querySelector('[data-testid="control-button-playpause"]')
+        || playerBar.querySelector('button[aria-label*="Pause"], button[aria-label*="Play"], button[title*="Pause"], button[title*="Play"]');
     let playing = null;
     if (playBtn) {
-        const label = (playBtn.getAttribute('aria-label') || '').toLowerCase();
+        const label = [playBtn.getAttribute('aria-label'), playBtn.getAttribute('title'),
+            ...Array.from(playBtn.querySelectorAll('[data-testid], svg[aria-label]')).map(el =>
+                (el.getAttribute('data-testid') || '') + ' ' + (el.getAttribute('aria-label') || ''))
+        ].join(' ').toLowerCase();
         if (label.includes('pause')) playing = true;
-        else if (label.includes('play')) playing = false;
+        else if (label.includes('play') || label.includes('resume')) playing = false;
     }
 
     let image = null;
-    const imgEl = playerBar.querySelector('img');
+    const imgEl = playerBar.querySelector('img[data-testid="cover-art-image"]') || playerBar.querySelector('img');
     if (imgEl) {
         image = imgEl.currentSrc || imgEl.src || null;
         if (image && image.startsWith('data:')) image = null;
@@ -353,9 +361,14 @@ _NAVIGATE_LIKED_JS = r"""
             || document.querySelector('[data-testid="left-sidebar"]')
             || document.querySelector('aside');
         if (sidebar) {
-            for (const el of sidebar.querySelectorAll('a, button, [role="button"], [role="link"]')) {
+            for (const el of sidebar.querySelectorAll('a, button, [role="button"], [role="link"], span, div')) {
                 const t = (el.innerText || '').trim();
-                if (/^liked\s*songs?$/i.test(t)) { link = el; break; }
+                if (/^liked\s*songs?$/i.test(t)) {
+                    const clickable = el.closest('a, button, [role="button"], [role="link"], [tabindex]');
+                    if (clickable && !/^play /i.test(clickable.getAttribute('aria-label') || '')) {
+                        link = clickable; break;
+                    }
+                }
             }
         }
     }
@@ -611,17 +624,41 @@ def _mouse_move(ws: websocket.WebSocket, msg_id: int, x: int, y: int) -> None:
     })
 
 
-def _single_click(ws: websocket.WebSocket, msg_id: int, x: int, y: int) -> None:
-    _cdp_cmd(ws, msg_id, "Input.dispatchMouseEvent", {
+def _single_click(ws: websocket.WebSocket, msg_id: int, x: int, y: int) -> bool:
+    pressed = _cdp_cmd(ws, msg_id, "Input.dispatchMouseEvent", {
         "type": "mousePressed", "x": x, "y": y,
         "button": "left", "buttons": 1, "clickCount": 1,
         "pointerType": "mouse",
     })
-    _cdp_cmd(ws, msg_id + 1, "Input.dispatchMouseEvent", {
+    released = _cdp_cmd(ws, msg_id + 1, "Input.dispatchMouseEvent", {
         "type": "mouseReleased", "x": x, "y": y,
         "button": "left", "buttons": 0, "clickCount": 1,
         "pointerType": "mouse",
     })
+    return "error" not in pressed and "error" not in released
+
+
+def _button_state_at_coord_js(x: int, y: int) -> str:
+    return f"""
+    (() => {{
+        const el = document.elementFromPoint({x}, {y});
+        const btn = el && el.closest('button, [role="button"], [data-testid="play-button"]');
+        if (!btn) return {{ pause: false }};
+        const label = [btn.getAttribute('aria-label'), btn.getAttribute('title'),
+            ...Array.from(btn.querySelectorAll('[data-testid], svg[aria-label]')).map(node =>
+                (node.getAttribute('data-testid') || '') + ' ' + (node.getAttribute('aria-label') || ''))
+        ].join(' ').toLowerCase();
+        return {{ pause: label.includes('pause') }};
+    }})()
+    """
+
+
+def _playback_progressed(previous: dict, current: dict) -> bool:
+    """A changing timestamp for the same track confirms playback without a button label."""
+    if not previous.get("track") or previous.get("track") != current.get("track"):
+        return False
+    before, after = previous.get("songTimeStamp"), current.get("songTimeStamp")
+    return isinstance(before, (int, float)) and isinstance(after, (int, float)) and after > before
 
 def discover_top_play_button_coord(query: str = "timber") -> dict:
     ws, err = _open_cdp_ws()
@@ -771,23 +808,32 @@ def test_static_click(query: str = "timber") -> dict:
 
 def _click_and_verify(
     ws: websocket.WebSocket, msg_id: int, x: int, y: int,
-    attempts: int = 2, verify_seconds: float = 3.0,
+    verify_seconds: float = 8.0,
 ) -> tuple[bool, dict, int]:
     _mouse_move(ws, msg_id, 0, 0); msg_id += 1
     time.sleep(0.1)
     _mouse_move(ws, msg_id, x, y); msg_id += 1
     time.sleep(0.6)
 
-    for _attempt in range(attempts):
-        _single_click(ws, msg_id, x, y); msg_id += 2
-        polls = int(verify_seconds / 0.5)
-        for _ in range(polls):
-            time.sleep(0.5)
-            verify = _cdp_eval(ws, msg_id, _STATUS_JS); msg_id += 1
-            if isinstance(verify, dict) and verify.get("playing") is True:
+    # Play buttons toggle. Repeating a click after a slow status update can pause
+    # a track that has already started, so only observe after the first click.
+    clicked = _single_click(ws, msg_id, x, y); msg_id += 2
+    if clicked is False:
+        return False, {"clickError": True}, msg_id
+    verify = {}
+    previous = {}
+    for poll in range(int(verify_seconds / 0.5)):
+        time.sleep(0.5)
+        verify = _cdp_eval(ws, msg_id, _STATUS_JS); msg_id += 1
+        if isinstance(verify, dict):
+            if verify.get("playing") is True or _playback_progressed(previous, verify):
                 return True, verify, msg_id
-        time.sleep(0.3)
-    return False, {}, msg_id
+            previous = verify
+        if poll % 4 == 0:
+            button = _cdp_eval(ws, msg_id, _button_state_at_coord_js(x, y)); msg_id += 1
+            if isinstance(button, dict) and button.get("pause") is True:
+                return True, verify if isinstance(verify, dict) else {}, msg_id
+    return False, verify if isinstance(verify, dict) else {}, msg_id
 
 
 def _search_and_play(query: str) -> dict:
@@ -820,11 +866,11 @@ def _search_and_play(query: str) -> dict:
             return {"ok": True, "via": "live-coordinate-click", "coord": [x, y],
                     "title": verify.get("track", "")}
 
-        return {
-            "ok": False,
-            "error": f"click at {[x, y]} did not start playback",
-            "diagnostics": {"buttonFinder": btn_info},
-        }
+        if verify.get("clickError"):
+            return {"ok": False, "error": "Spotify could not receive the play request."}
+        # Spotify versions can change their player labels. Avoid reporting a
+        # failed click when the request was delivered but state is unavailable.
+        return {"ok": True, "confirmed": False, "via": "play-request-sent", "coord": [x, y]}
     finally:
         try:
             ws.close()
@@ -833,7 +879,7 @@ def _search_and_play(query: str) -> dict:
 
 def _click_playlist_and_verify(
     ws: websocket.WebSocket, msg_id: int, x: int, y: int,
-    attempts: int = 2, verify_seconds: float = 4.0,
+    verify_seconds: float = 8.0,
 ) -> tuple[bool, dict, int]:
     """Click the playlist header play button and verify via the button label.
 
@@ -847,17 +893,29 @@ def _click_playlist_and_verify(
     _mouse_move(ws, msg_id, x, y); msg_id += 1
     time.sleep(0.6)
 
-    for _attempt in range(attempts):
-        _single_click(ws, msg_id, x, y); msg_id += 2
-        polls = int(verify_seconds / 0.5)
-        for _ in range(polls):
-            time.sleep(0.5)
-            info = _cdp_eval(ws, msg_id, _FIND_PLAYLIST_PLAY_BUTTON_JS); msg_id += 1
-            if isinstance(info, dict) and info.get("ok"):
-                if "pause" in (info.get("ariaLabel") or "").lower():
-                    return True, info, msg_id
-        time.sleep(0.3)
+    _single_click(ws, msg_id, x, y); msg_id += 2
+    for _ in range(int(verify_seconds / 0.5)):
+        time.sleep(0.5)
+        info = _cdp_eval(ws, msg_id, _FIND_PLAYLIST_PLAY_BUTTON_JS); msg_id += 1
+        if isinstance(info, dict) and info.get("ok"):
+            if "pause" in (info.get("ariaLabel") or "").lower():
+                return True, info, msg_id
     return False, {}, msg_id
+
+
+_PLAY_LIKED_DIRECT_JS = r"""
+(() => {
+    const buttons = Array.from(document.querySelectorAll('button[aria-label], [role="button"][aria-label]'));
+    const label = el => (el.getAttribute('aria-label') || '').trim();
+    if (buttons.some(el => /^pause liked songs$/i.test(label(el)))) return { ok: true, already: true };
+    const play = buttons.find(el => /^play liked songs$/i.test(label(el)));
+    if (!play) return { ok: false, error: 'Liked Songs play control not found' };
+    if (play.disabled || play.getAttribute('aria-disabled') === 'true')
+        return { ok: false, error: 'Liked Songs play control is disabled' };
+    play.click();
+    return { ok: true };
+})()
+"""
 
 
 def _play_liked_songs() -> dict:
@@ -867,28 +925,16 @@ def _play_liked_songs() -> dict:
 
     msg_id = 1
     try:
-        # 1) Navigate to Liked Songs — static coord first, DOM fallback.
-        nav_via = None
-        if LIKED_SONGS_SIDEBAR_COORD is not None:
-            sx, sy = LIKED_SONGS_SIDEBAR_COORD
-            _mouse_move(ws, msg_id, 0, 0); msg_id += 1
-            time.sleep(0.1)
-            _mouse_move(ws, msg_id, sx, sy); msg_id += 1
-            time.sleep(0.3)
-            _single_click(ws, msg_id, sx, sy); msg_id += 2
-            nav_via = "static-sidebar"
-        else:
-            nav = _cdp_eval(ws, msg_id, _NAVIGATE_LIKED_JS); msg_id += 1
-            if not (isinstance(nav, dict) and nav.get("ok")):
-                return {
-                    "ok": False,
-                    "error": (nav or {}).get("error", "navigation to Liked Songs failed"),
-                    "diagnostics": {
-                        "hint": "Run discover_liked_songs_sidebar_coord() and set "
-                                "LIKED_SONGS_SIDEBAR_COORD to the returned coordinate.",
-                    },
-                }
-            nav_via = "dom-link"
+        # The library exposes a dedicated play control in current Spotify builds.
+        # Sidebar coordinates change with window size and library layout.
+        direct = _cdp_eval(ws, msg_id, _PLAY_LIKED_DIRECT_JS); msg_id += 1
+        if isinstance(direct, dict) and direct.get("ok"):
+            return {"ok": True, "via": "library-play-control"}
+
+        nav = _cdp_eval(ws, msg_id, _NAVIGATE_LIKED_JS); msg_id += 1
+        if not (isinstance(nav, dict) and nav.get("ok")):
+            return {"ok": False, "error": (nav or {}).get("error", "navigation to Liked Songs failed")}
+        nav_via = "sidebar-label"
 
         # 2) Wait for the Liked Songs page to render (works for both paths).
         page = _cdp_eval(ws, msg_id, _LIKED_SONGS_PAGE_PROBE_JS); msg_id += 1
@@ -937,7 +983,9 @@ _SUCCESS = {
 
 
 def status() -> dict:
-    _ensure_cdp(allow_launch_when_closed=_AUTO_LAUNCH_STATUS)
+    # Polling the mini player should never restart Spotify.
+    if _AUTO_LAUNCH_STATUS:
+        _ensure_cdp(allow_launch_when_closed=True)
     result = _evaluate_js(_STATUS_JS)
     if not isinstance(result, dict) or result.get("error") or not result.get("hasPlayer"):
         return {"open": _spotify_process_running(), "track": "", "artist": "",
@@ -1008,6 +1056,8 @@ def control(action: str, query: str = "") -> str:
             if diag:
                 err += f" (diag: {diag})"
             return f"Couldn't play {q}: {err}"
+        if result.get("confirmed") is False:
+            return f"Sent the play request for {q} to Spotify. Playback could not be confirmed."
         return f"Playing {q} in Spotify."
 
     return f"Couldn't handle unknown action {action!r}."

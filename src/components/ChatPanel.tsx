@@ -7,6 +7,7 @@ type Message = { id: string; role: "user" | "assistant"; content: string; attach
 type Skill = { id: string; name: string; description: string };
 type Attachment = { id: string; name: string; mime: string };
 type ReasoningEffort = "off" | "low" | "high" | "xhigh";
+type ModelState = "unloaded" | "loading" | "loaded" | "unloading" | "error" | "unavailable";
 const reasoningOptions: { value: ReasoningEffort; label: string }[] = [
   { value: "off", label: "Off" },
   { value: "low", label: "Low" },
@@ -67,6 +68,9 @@ export default function ChatPanel({
   const [toolConfirmation, setToolConfirmation] = useState<ToolConfirmation | null>(null);
   const [approvalSending, setApprovalSending] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [modelState, setModelState] = useState<ModelState>("unloaded");
+  const [inactivityUnloaded, setInactivityUnloaded] = useState(false);
+  const loadRequestRef = useRef(false);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(storedReasoningEffort);
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
   const reasoningMenuRef = useRef<HTMLDivElement>(null);
@@ -133,6 +137,53 @@ export default function ChatPanel({
   }, [visible]);
 
   useEffect(() => () => audioCleanupRef.current(), []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    let lastState: ModelState = "unloaded";
+    let transition: number | undefined;
+    const refresh = () => {
+      void fetch(`${API_URL}/model/status`, { signal: controller.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => {
+          if (!loadRequestRef.current && data && ["unloaded", "loading", "loaded", "unloading", "error", "unavailable"].includes(data.state)) {
+            const next = data.state as ModelState;
+            if (next === "unloaded" && data.reason === "inactivity" && lastState === "loaded") {
+              setModelState("unloading");
+              setInactivityUnloaded(true);
+              lastState = next;
+              transition = window.setTimeout(() => setModelState("unloaded"), 1200);
+              return;
+            }
+            lastState = next;
+            setModelState(data.state as ModelState);
+            setInactivityUnloaded(data.reason === "inactivity");
+          }
+        }).catch(() => undefined);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 2000);
+    return () => { controller.abort(); window.clearInterval(timer); window.clearTimeout(transition); };
+  }, [visible]);
+
+  async function loadModel() {
+    if (loadRequestRef.current || modelState === "loading" || modelState === "loaded" || modelState === "unloading") return;
+    loadRequestRef.current = true;
+    setInactivityUnloaded(false);
+    setModelState("loading");
+    try {
+      const response = await fetch(`${API_URL}/model/load`, { method: "POST" });
+      if (!response.ok) throw new Error("Could not start loading.");
+      const data = await response.json() as { state: ModelState };
+      setModelState(data.state);
+    } catch { setModelState("error"); }
+    finally { loadRequestRef.current = false; }
+  }
+
+  useEffect(() => {
+    if (modelState !== "loaded") setReasoningMenuOpen(false);
+  }, [modelState]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -581,6 +632,19 @@ export default function ChatPanel({
       )}
 
       <div className="chat-composer-wrap">
+        <div className="chat-model-bar" role="status" aria-live="polite">
+          <span>{modelState === "loaded" ? "Model Loaded" : modelState === "loading" ? "Loading model…"
+            : modelState === "unloading" ? "Unloading model due to inactivity"
+            : inactivityUnloaded ? "Model unloaded due to inactivity. Only tool calls via intent router are available"
+            : "Model unloaded. Only tool calls via intent router are available"}</span>
+          <button type="button" className="chat-model-load" onClick={() => void loadModel()}
+            disabled={modelState === "loading" || modelState === "loaded" || modelState === "unloading"}
+            aria-label={modelState === "loaded" ? "Model loaded" : modelState === "loading" ? "Loading model" : modelState === "unloading" ? "Unloading model" : "Load model"}>
+            {modelState === "loading" || modelState === "unloading" ? <span className="chat-model-spinner" aria-hidden="true" />
+              : modelState === "loaded" ? <span aria-hidden="true">✓</span> : "Load"}
+          </button>
+        </div>
+        {modelState === "error" && <div className="chat-model-error">Could not load the model. Try again.</div>}
         <div className="chat-add-container" ref={menuRef}>
           {menuOpen && <div className="chat-add-menu" aria-label="Add to chat">
             <button type="button" onClick={() => imageInput.current?.click()}>Upload image</button>
@@ -610,7 +674,7 @@ export default function ChatPanel({
         {editingId && <div className="chat-context-items"><button type="button" onClick={() => {
           setEditingId(null); resizeTextarea(""); setAttachments([]); setSelectedSkills([]);
         }}>Editing prompt · Cancel</button></div>}
-        {reasoningMenuOpen && <div ref={reasoningMenuRef} className="chat-reasoning-menu" role="menu" aria-label="Reasoning effort">
+        {modelState === "loaded" && reasoningMenuOpen && <div ref={reasoningMenuRef} className="chat-reasoning-menu" role="menu" aria-label="Reasoning effort">
           <div className="chat-reasoning-heading" aria-hidden="true">Reasoning effort</div>
           {reasoningOptions.map(option => <button key={option.value} type="button" role="menuitemradio"
             aria-checked={reasoningEffort === option.value} onClick={() => selectReasoningEffort(option.value)}>
@@ -647,7 +711,7 @@ export default function ChatPanel({
             aria-label="Message Jarvis"
             disabled={sending}
           />
-          <div className="chat-reasoning-control">
+          {modelState === "loaded" && <div className="chat-reasoning-control">
             <button ref={reasoningButtonRef} type="button" className="chat-reasoning-button"
               aria-label={`Reasoning effort: ${reasoningOptions.find(option => option.value === reasoningEffort)?.label}`}
               aria-haspopup="menu" aria-expanded={reasoningMenuOpen}
@@ -656,7 +720,7 @@ export default function ChatPanel({
               <span>{reasoningOptions.find(option => option.value === reasoningEffort)?.label}</span>
               <svg className="chat-reasoning-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 7.5 3-3 3 3" /></svg>
             </button>
-          </div>
+          </div>}
           {sending ? <button type="button" onClick={stopResponse} aria-label="Stop response">■</button> :
             <button type="submit" disabled={uploading || (!input.trim() && !attachments.length && !selectedSkills.length)} aria-label="Send message">↑</button>}
         </motion.form>

@@ -1,5 +1,18 @@
 [
   {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?(?:play|put on)\\s+(?:my\\s+)?liked songs(?:\\s+(?:on|in)\\s+spotify)?[.!?]*",
+    "tool": "spotify_control",
+    "arguments": {"action": "liked", "query": ""},
+    "result": "Playing your Liked Songs on Spotify"
+  },
+  {
+    "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?search\\s+(?:the\\s+)?web\\s+for\\s+(?P<query>.+)",
+    "tool": "strata_web_search",
+    "arguments": {"query": "{query}"},
+    "strip_arguments": ["query"],
+    "result": "Searched the web for {query}"
+  },
+  {
     "pattern": "(?:please\\s+)?(?:can you\\s+|could you\\s+)?(?:play|put on)\\s+(?P<query>.+?)\\s+(?:on|in)\\s+spotify[.!?]*",
     "tool": "spotify_control",
     "arguments": {"action": "search_play", "query": "{query}"},
