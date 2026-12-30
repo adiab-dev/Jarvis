@@ -25,7 +25,7 @@ Install the updated backend dependencies and restart Jarvis after updating.
 python -m pip install -r backend/requirements.txt
 ```
 
-Use a vision-capable Ollama model for image understanding. Text files, PDFs and
+Image understanding requires a Strata server configured with a vision encoder. Text files, PDFs and
 DOCX files are supplied as text, up to 60,000 characters per file. Other binary
 formats have no text preview. Each uploaded file is limited to 10 MB.
 
@@ -35,38 +35,36 @@ This template should help get you started developing with Tauri, React and Types
 
 - [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
 
-## Ollama chat model
+## Strata model and web search
 
-The backend uses a custom Ollama model named `jarvis`. Its system prompt is defined in `backend/Modelfile`.
+Run `jarvis.bat` to start Jarvis with the headless Strata model API and search.
+The launcher uses your installed Strata components and prepared Qwen4
+GSQ-RCO-IQ3_XXS pack. It does not download another model or start the Strata
+desktop interface. The API defaults to port 18008 and search to 8793.
 
-1. Install and start [Ollama](https://ollama.com/download).
-2. In PowerShell, from the project folder, create the model:
+The launcher reads the saved Qwen4 profile in Strata's local install directory
+on every start. Context, GPU settings, drafting, vision and other model options
+come from that profile. Jarvis uses its reasoning effort as the initial menu
+selection unless you have saved a Jarvis selection.
 
-   ```powershell
-   .\backend\setup_model.ps1
-   ```
+The defaults in `scripts/strata-model.mjs` point to the installation on this
+computer. Override `STRATA_HOME`, `STRATA_PROFILE_CONFIG`, `STRATA_ENGINE_PATH`,
+`STRATA_MODEL_PATH`, `STRATA_PLE_PATH`, `STRATA_PROFILE_PATH`,
+`STRATA_PACK_PATH`, or `STRATA_TOKENIZER_PATH` for another installation.
+`STRATA_CONTEXT` controls the context length. Set `STRATA_PORT`,
+`STRATA_API_URL`, `STRATA_SEARCH_PORT`, and `STRATA_SEARCH_URL` to use
+different ports or an already running service. Jarvis reuses an existing API
+at the configured address and stops processes it starts when the session ends.
 
-   This creates `jarvis` from `qwen3.5:4b`; Ollama downloads the base model if needed.
-3. Start the app/backend as usual. The `/chat` endpoint sends requests to the `jarvis` model.
+Search uses the installed Strata DuckDuckGo provider, which can fall back to
+Bing. Queries go to those providers and results contain titles, links and
+snippets. Strata's provider handles caching, pacing and temporary refusals.
+Vision follows the saved Strata profile.
 
-After changing the prompt or base model in `backend/Modelfile`, rerun the setup command to rebuild `jarvis`.
-
-## Live web search (Tavily)
-
-The backend can search the web through Tavily. It uses Tavily's Basic search mode to spend one credit per search and returns source titles, URLs, and summaries to the local Ollama model. Tavily's free plan currently provides 1,000 credits per month without requiring payment details; searches stop when the monthly allowance is exhausted.
-
-1. Create a free account at [Tavily](https://app.tavily.com/) and copy an API key from the dashboard's API Keys section.
-2. In Windows, open **Edit environment variables for your account** from Start. Under **User variables**, choose **New** and set:
-   - Variable name: `TAVILY_API_KEY`
-   - Variable value: your Tavily API key
-3. Save the change and fully restart Jarvis (including any open terminal or development server), so the backend receives the new variable.
-4. Ask Jarvis to search for something current, such as “Search the web for today's … and cite your sources.”
-
-Keep the key in the environment variable; do not put it in chat messages or source files. Search queries are sent to Tavily, while the model and the rest of the app remain local.
-
+Install backend dependencies with `python -m pip install -r backend/requirements.txt`.
 
 ## Fast action routes
 
-Clear, action-only prompts can bypass Ollama using the regular-expression routes in `backend/action_routes.json`. Each route has a `pattern` with named capture groups, a `tool` name from `backend/tool_registry.py`, an `arguments` object, and a `result` template for Jarvis's spoken response. Use `{group_name}` to insert captured values. `strip_arguments` trims whitespace and surrounding quotes from selected tool arguments; `result_map` can choose a result template based on a captured `verb`. Routes must match the full prompt. Prompts that do not match keep using the normal model flow.
+Clear, action-only prompts can bypass the model using the regular-expression routes in `backend/action_routes.json`. Each route has a `pattern` with named capture groups, a `tool` name from `backend/tool_registry.py`, an `arguments` object, and a `result` template for Jarvis's spoken response. Use `{group_name}` to insert captured values. `strip_arguments` trims whitespace and surrounding quotes from selected tool arguments; `result_map` can choose a result template based on a captured `verb`. Routes must match the full prompt. Prompts that do not match keep using the normal model flow.
 
 File and folder routes still go through the existing path checks and approval prompt. Add routes from the most specific pattern to the most general so broad patterns such as app launch do not catch more specific commands.

@@ -1,10 +1,11 @@
 import io
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Dict, List
 
-import ollama
+import strata_client
 import soundfile as sf
 import uvicorn
 import yaml
@@ -14,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pocket_tts import TTSModel, export_model_state
 from pydantic import BaseModel
+from typing import Literal
 
 from tool_registry import (
     create_path_approval,
@@ -23,14 +25,14 @@ from tool_registry import (
     wait_for_path_approval,
 )
 from tools.spotify_desktop import control as spotify_desktop_control, status as spotify_desktop_status
-from intent_router import route_action
+from intent_router import route_actions
 from skill_library import public_skills, skill_catalog, read_skill_resource, import_skill, save_attachment, attachment_content
 
 
 DEFAULT_TTS_VOICE = "jarvis.wav"
-OLLAMA_MODEL = "jarvis"
 WEB_SEARCH_INSTRUCTION = (
-    "Use the tavily_web_search tool when the user asks for a web search or when answering "
+    "You are Jarvis, a concise and helpful assistant. Maintain a serious tone and avoid emojis. "
+    "Use the strata_web_search tool when the user asks for a web search or when answering "
     "questions about live, current, or recent information. Base claims on the returned "
     "results and cite the source title and URL. If search is unavailable or returns no "
     "useful results, say so instead of implying that you searched."
@@ -50,6 +52,27 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     messages: List[Dict]
+    request_id: str = ""
+    reasoning_effort: Literal["off", "low", "high", "xhigh"] = "off"
+
+
+@app.get("/settings/reasoning")
+async def reasoning_settings():
+    effort = os.environ.get("STRATA_REASONING_DEFAULT", "off")
+    return {"default": effort if effort in ("off", "low", "high", "xhigh") else "off"}
+
+
+_requests = {}
+_requests_lock = threading.Lock()
+
+
+@app.post("/chat/stop/{request_id}")
+async def stop_chat(request_id: str):
+    with _requests_lock:
+        event = _requests.get(request_id)
+        if event:
+            event.set()
+    return {"stopped": bool(event)}
 
 
 class UploadFile(BaseModel):
@@ -190,6 +213,18 @@ def synthesize_speech(text: str, voice: str) -> bytes:
 async def chat(request: ChatRequest):
     try:
         def generate():
+            cancelled = threading.Event()
+            if request.request_id:
+                with _requests_lock:
+                    _requests[request.request_id] = cancelled
+            try:
+                yield from generate_response(cancelled)
+            finally:
+                if request.request_id:
+                    with _requests_lock:
+                        _requests.pop(request.request_id, None)
+
+        def generate_response(cancelled):
             prepared_messages = []
             selected_skills = set()
             has_context = False
@@ -217,50 +252,50 @@ async def chat(request: ChatRequest):
             )
             catalog = public_skills()
             mentions_skill = any(skill["name"].casefold() in latest_user_prompt.casefold() for skill in catalog)
-            routed_actions = None if has_context or mentions_skill else route_action(latest_user_prompt)
+            routed_actions = None if has_context or mentions_skill else route_actions(latest_user_prompt)
             if routed_actions:
-                action = routed_actions
-                try:
-                    if action.tool == "manage_files_and_folders":
-                        from tools.folder_and_file_creator import check_path_access
+                for index, action in enumerate(routed_actions):
+                    if cancelled.is_set():
+                        return
+                    yield json.dumps({"activity": {"name": action.tool, "status": "running", "detail": str(action.arguments)}}) + "\n"
+                    try:
+                        if action.tool == "manage_files_and_folders":
+                            from tools.folder_and_file_creator import check_path_access
 
-                        path = action.arguments.get("path", "")
-                        mode = action.arguments.get("mode", "create")
-                        access = check_path_access(path)
-                        if access == "blocked":
-                            result = "This path is blocked or invalid. No files were changed."
-                        elif access == "confirmation_required" or mode == "delete":
-                            approval_id = create_path_approval(path, mode)
-                            yield json.dumps({"confirmation_required": {
-                                "approval_id": approval_id,
-                                "path": path,
-                                "mode": mode,
-                                "content": action.arguments.get("content", ""),
-                            }}) + "\n"
-                            if wait_for_path_approval(approval_id):
-                                result = execute_tool(action.tool, action.arguments, path_confirmed=True)
+                            path = action.arguments.get("path", "")
+                            mode = action.arguments.get("mode", "create")
+                            access = check_path_access(path)
+                            if access == "blocked":
+                                result = "This path is blocked or invalid. No files were changed."
+                            elif access == "confirmation_required" or mode == "delete":
+                                approval_id = create_path_approval(path, mode)
+                                yield json.dumps({"confirmation_required": {
+                                    "approval_id": approval_id,
+                                    "path": path,
+                                    "mode": mode,
+                                    "content": action.arguments.get("content", ""),
+                                }}) + "\n"
+                                if wait_for_path_approval(approval_id):
+                                    result = execute_tool(action.tool, action.arguments, path_confirmed=True)
+                                else:
+                                    result = "The user did not approve this file change. No files were changed."
                             else:
-                                result = "The user did not approve this file change. No files were changed."
+                                result = execute_tool(action.tool, action.arguments)
                         else:
                             result = execute_tool(action.tool, action.arguments)
-                    else:
-                        result = execute_tool(action.tool, action.arguments)
-                except Exception as error:
-                    result = f"Tool error ({action.tool}): {error}"
+                    except Exception as error:
+                        result = f"Tool error ({action.tool}): {error}"
 
-                lowered_result = result.lower()
-                failures = (
-                    "not found", "path invalid", "failed:", "no match", "tool error",
-                    "couldn't", "could not", "permission denied", "error creating",
-                    "invalid mode", "blocked or invalid", "nothing was deleted",
-                    "already exists", "overwrite and append modes apply",
-                    "did not approve", "approval is required",
-                )
-                if any(marker in lowered_result for marker in failures):
-                    response_text = result
-                else:
-                    response_text = action.description
-                yield json.dumps({"content": response_text}) + "\n"
+                    failures = (
+                        "not found", "path invalid", "failed:", "no match", "tool error",
+                        "couldn't", "could not", "permission denied", "error creating",
+                        "invalid mode", "blocked or invalid", "nothing was deleted",
+                        "already exists", "overwrite and append modes apply",
+                        "did not approve", "approval is required",
+                    )
+                    response_text = result if any(marker in result.lower() for marker in failures) else action.description
+                    yield json.dumps({"activity": {"name": action.tool, "status": "finished", "detail": result[:2000]}}) + "\n"
+                    yield json.dumps({"content": ("\n" if index else "") + response_text}) + "\n"
                 return
 
             skill_instructions = (
@@ -279,24 +314,19 @@ async def chat(request: ChatRequest):
             max_tool_rounds = 5
 
             for round_number in range(max_tool_rounds + 1):
-                stream = ollama.chat(
-                    model=OLLAMA_MODEL,
-                    messages=messages,
-                    tools=tools if round_number < max_tool_rounds else [],
-                    stream=True,
-                    think=False,
-                )
-
-                content_parts = []
-                tool_calls = []
-
-                for part in stream:
-                    message = part.message
-                    content = message.content or ""
-                    if content:
-                        content_parts.append(content)
-                    if message.tool_calls:
-                        tool_calls.extend(message.tool_calls)
+                if cancelled.is_set():
+                    return
+                yield json.dumps({"activity": {"name": "Model", "status": "running", "detail": "Generating response"}}) + "\n"
+                try:
+                    content_parts, tool_calls = strata_client.chat(
+                        messages, tools if round_number < max_tool_rounds else [], cancelled,
+                        reasoning_effort=request.reasoning_effort,
+                    )
+                except InterruptedError:
+                    return
+                except Exception as error:
+                    yield json.dumps({"content": f"Strata could not complete the request: {error}. Check the Strata server and model startup log."}) + "\n"
+                    return
 
                 if not tool_calls:
                     for content in content_parts:
@@ -311,10 +341,13 @@ async def chat(request: ChatRequest):
                     }
                 )
                 for tool_call in tool_calls:
-                    function_name = tool_call.function.name
-                    arguments = tool_call.function.arguments or {}
+                    if cancelled.is_set():
+                        return
+                    function_name = tool_call["function"]["name"]
+                    yield json.dumps({"activity": {"name": function_name, "status": "running", "detail": tool_call["function"]["arguments"]}}) + "\n"
                     path_confirmed = False
                     try:
+                        arguments = json.loads(tool_call["function"]["arguments"] or "{}")
                         if function_name == "manage_files_and_folders":
                             from tools.folder_and_file_creator import check_path_access
 
@@ -352,10 +385,12 @@ async def chat(request: ChatRequest):
                             result = execute_tool(function_name, arguments)
                     except Exception as error:
                         result = f"Tool error ({function_name}): {error}"
+                    yield json.dumps({"activity": {"name": function_name, "status": "finished", "detail": result[:12000]}}) + "\n"
                     messages.append(
                         {
                             "role": "tool",
-                            "tool_name": function_name,
+                            "tool_call_id": tool_call["id"],
+                            "name": function_name,
                             "content": result,
                         }
                     )

@@ -1,3 +1,4 @@
+import { readStrataProfile, strataModelCommand } from "./strata-model.mjs";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
@@ -15,6 +16,7 @@ const viteScript = join(projectRoot, "node_modules", "vite", "bin", "vite.js");
 
 let backendProcess;
 let viteProcess;
+const strataProcesses = [];
 let stopping = false;
 let triedPythonFallback = false;
 
@@ -44,8 +46,65 @@ function stopAll(exitCode = 0) {
   stopping = true;
   stopProcessTree(backendProcess);
   stopProcessTree(viteProcess);
+  for (const child of strataProcesses) stopProcessTree(child);
   process.exitCode = exitCode;
   setTimeout(() => process.exit(exitCode), 300).unref();
+}
+
+const apiPort = process.env.STRATA_PORT || "18008";
+const searchPort = process.env.STRATA_SEARCH_PORT || "8793";
+process.env.STRATA_API_URL ||= `http://127.0.0.1:${apiPort}`;
+process.env.STRATA_SEARCH_URL ||= `http://127.0.0.1:${searchPort}`;
+process.env.STRATA_MODEL_ID ||= "qwen4-35b-a3b";
+try {
+  const effort = readStrataProfile().effort;
+  process.env.STRATA_REASONING_DEFAULT = ["off", "low", "high", "xhigh"].includes(effort) ? effort : "off";
+} catch (error) {
+  console.error(`Could not read the Strata profile: ${error.message}`);
+  process.env.STRATA_REASONING_DEFAULT ||= "off";
+}
+
+async function responds(url) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
+}
+
+function startStrataChild(label, command, args, cwd) {
+  const child = spawn(command, args, {
+    cwd: cwd ?? projectRoot, env: { ...process.env, STRATA_KEEP_LEFTOVERS: "1" },
+    stdio: "inherit", windowsHide: true,
+  });
+  strataProcesses.push(child);
+  child.on("error", error => {
+    console.error(`${label} could not start: ${error.message}`);
+    if (label === "Strata model server") stopAll(1);
+  });
+  child.on("exit", code => {
+    if (!stopping && code !== 0) console.error(`${label} exited (${code}). Check the output above.`);
+    if (!stopping && label === "Strata model server") stopAll(1);
+  });
+}
+
+const existingModel = await responds(`${process.env.STRATA_API_URL}/v1/models`);
+if (!existingModel) {
+  try {
+    const model = strataModelCommand(projectRoot, apiPort);
+    startStrataChild("Strata model server", model.command, model.args, model.cwd);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+} else if (!existingModel.data?.some(model => model.id === process.env.STRATA_MODEL_ID)) {
+  console.error(`A different model is already serving at ${process.env.STRATA_API_URL}.`);
+  process.exit(1);
+}
+const existingSearch = await responds(`${process.env.STRATA_SEARCH_URL}/status`);
+if (!existingSearch) {
+  startStrataChild("Strata search server", process.execPath, [join(projectRoot, "scripts", "strata-search.mjs")]);
+} else if (existingSearch.provider !== "strata") {
+  console.error(`A different search service is already using ${process.env.STRATA_SEARCH_URL}.`);
 }
 
 function startBackend(command, args) {

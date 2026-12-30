@@ -1,6 +1,5 @@
 fastapi
 uvicorn
-ollama
 soundfile
 pocket-tts
 google-api-python-client

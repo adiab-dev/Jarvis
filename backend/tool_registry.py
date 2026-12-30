@@ -1,4 +1,4 @@
-"""Tool functions exposed to the local Ollama model.
+"""Tool functions exposed to the local Strata model.
 
 Add tool names to ENABLED_TOOL_NAMES to make them available to the model.
 The dispatcher only executes functions registered in TOOL_FUNCTIONS.
@@ -26,7 +26,7 @@ ENABLED_TOOL_NAMES = {
     "read_skill_resource",
     "launch_app",
     "manage_files_and_folders",
-    "tavily_web_search",
+    "strata_web_search",
     "spotify_control",
 }
 
@@ -145,59 +145,26 @@ def get_classroom_assignments() -> str:
     return GoogleTools().get_classroom_assignments()
 
 
-def tavily_web_search(query: str) -> str:
-    """Search the live web for current, recent, or explicitly requested information.
-
-    Args:
-        query: A focused web search query. Return findings with source titles and URLs.
-    """
-    api_key = os.environ.get("TAVILY_API_KEY", "").strip()
-    if not api_key:
-        return "Web search is not configured. Set the TAVILY_API_KEY Windows user environment variable and restart Jarvis."
-    if not query or not query.strip():
+def strata_web_search(query: str) -> str:
+    """Search the live web for a focused query and return titles, URLs and snippets."""
+    from urllib.parse import urlencode
+    if not query.strip():
         return "Please provide a search query."
-
-    payload = json.dumps({
-        "query": query.strip(),
-        "topic": "general",
-        "search_depth": "basic",
-        "max_results": 5,
-        "include_answer": False,
-        "include_raw_content": False,
-    }).encode("utf-8")
-    request = urllib.request.Request(
-        "https://api.tavily.com/search",
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
+    base = os.environ.get("STRATA_SEARCH_URL", "http://127.0.0.1:8793").rstrip("/")
     try:
-        with urllib.request.urlopen(request, timeout=25) as response:
+        with urllib.request.urlopen(base + "/search?" + urlencode({"q": query, "n": 5}), timeout=75) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        if error.code in (401, 403):
-            return "Tavily rejected the API key. Check TAVILY_API_KEY and restart Jarvis."
-        if error.code == 429:
-            return "Tavily refused the search because the rate or monthly credit limit was reached. Check your Tavily dashboard."
-        return f"Tavily search failed with HTTP {error.code}."
-    except (urllib.error.URLError, TimeoutError) as error:
-        return f"Tavily search could not connect: {error}."
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return "Tavily returned an unreadable response."
-
+        return f"Strata search failed: {error.read().decode('utf-8', errors='replace')}"
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        return f"Strata search unavailable: {error}. Start Jarvis with its launcher."
     results = data.get("results", [])
     if not results:
-        return "Tavily found no results for that query."
-    formatted = [f"Web search results for: {query.strip()}"]
-    for index, result in enumerate(results, 1):
-        title = result.get("title") or "Untitled source"
-        url = result.get("url") or ""
-        content = result.get("content") or ""
-        formatted.append(f"{index}. {title}\nURL: {url}\nSummary: {content}")
-    return "\n\n".join(formatted)
+        return "Strata found no results for that query."
+    return "\n\n".join(
+        f"{index}. {item.get('title') or 'Untitled'}\nURL: {item.get('url') or ''}\nSummary: {item.get('snippet') or ''}"
+        for index, item in enumerate(results, 1)
+    )
 
 
 def spotify_control(action: str, query: str = "") -> str:
@@ -214,7 +181,7 @@ TOOL_FUNCTIONS: dict[str, Callable] = {
     "list_important_emails": list_important_emails,
     "manage_calendar_event": manage_calendar_event,
     "get_classroom_assignments": get_classroom_assignments,
-    "tavily_web_search": tavily_web_search,
+    "strata_web_search": strata_web_search,
     "spotify_control": spotify_control,
 }
 
@@ -227,7 +194,7 @@ def get_enabled_tools() -> list[Callable]:
 
 
 def execute_tool(name: str, arguments: dict, path_confirmed: bool = False) -> str:
-    """Execute one allowlisted function, returning a string for Ollama."""
+    """Execute one registered function, returning a string for the model."""
     if name not in ENABLED_TOOL_NAMES:
         raise ValueError(f"Tool is not enabled: {name}")
     function = TOOL_FUNCTIONS.get(name)

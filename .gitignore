@@ -46,3 +46,5 @@ src-tauri/gen/schemas
 
 tools/app_index.json
 *.bat
+!jarvis.bat
+.local/

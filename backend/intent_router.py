@@ -54,3 +54,38 @@ def route_action(prompt: str) -> Action | None:
         description = _render(result_template, groups)
         return Action(route["tool"], arguments, description)
     return None
+
+
+# Split only before a new command. Ordinary conjunctions remain in app names,
+# app lists and Spotify queries such as "Love and Happiness".
+_COMMAND_SEPARATOR = re.compile(
+    r"(?:\s+(?:and(?:\s+then)?|then)\s+|\s*;\s*|,\s*(?:and\s+)?)"
+    r"(?=(?:(?:please|can you|could you)\s+)?"
+    r"(?:open|launch|start|play|put on|pause|resume|continue|skip|next|previous|"
+    r"create|write|overwrite|append|delete)\b)",
+    re.IGNORECASE,
+)
+
+
+def route_actions(prompt: str) -> list[Action] | None:
+    """Resolve an entire command chain before executing any part of it."""
+    text = prompt.strip()
+    if not text:
+        return None
+    # Text after this marker belongs to a file, even if it contains commands.
+    content_marker = re.search(r"\b(?:with content|content):", text, re.IGNORECASE)
+    command_text = text[:content_marker.start()] if content_marker else text
+    boundaries = list(_COMMAND_SEPARATOR.finditer(command_text))
+    clauses = []
+    start = 0
+    for boundary in boundaries:
+        clauses.append(text[start:boundary.start()].strip())
+        start = boundary.end()
+    clauses.append(text[start:].strip())
+    actions = []
+    for clause in clauses:
+        action = route_action(clause)
+        if action is None:
+            return None
+        actions.append(action)
+    return actions

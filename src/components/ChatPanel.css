@@ -49,6 +49,70 @@
 .chat-composer .chat-add-button:hover:not(:disabled) { box-shadow: none; background: rgba(31, 118, 194, 0.12); }
 
 .chat-add-container { position: relative; }
+.chat-reasoning-control { flex: 0 0 auto; }
+.chat-composer .chat-reasoning-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #24445e;
+  border-radius: 9px;
+  background: #081321;
+  color: #a9dfff;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.chat-reasoning-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-reasoning-button .chat-reasoning-chevron { width: 11px; height: 11px; }
+.chat-reasoning-menu {
+  position: absolute;
+  z-index: 5;
+  right: 48px;
+  bottom: calc(100% + 9px);
+  width: min(210px, calc(100vw - 70px));
+  padding: 8px;
+  border: 1px solid rgba(41, 157, 255, 0.8);
+  border-radius: 15px;
+  background: #081321;
+  color: #d7f3ff;
+  box-shadow: 0 10px 35px #0008, 0 0 16px rgba(41, 157, 255, 0.12);
+}
+.chat-reasoning-heading {
+  padding: 7px 10px 8px;
+  color: #8ddcff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.chat-reasoning-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.chat-reasoning-menu button:hover, .chat-reasoning-menu button:focus-visible,
+.chat-reasoning-menu button[aria-checked="true"] { background: #16344e; color: #8ddcff; }
 .chat-add-menu {
   position: absolute;
   bottom: 12px;
@@ -275,6 +339,13 @@
 }
 
 .chat-message-context { display: block; margin-top: 6px; color: #8ddcff; font-size: 11px; }
+.chat-edit { display: block; margin: 6px 0 0 auto; padding: 2px 5px; border: 0; background: transparent; color: #8ddcff; cursor: pointer; font-size: 11px; }
+.chat-edit:disabled { opacity: .45; cursor: default; }
+.chat-activity { margin-top: 8px; color: #8ddcff; font-size: 12px; }
+.chat-activity summary { cursor: pointer; }
+.chat-activity-item { margin-top: 8px; padding: 8px 10px; border-left: 2px solid #299dff; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.chat-activity-item > span { opacity: .65; }
+.chat-activity-item a { color: #8ddcff; text-decoration: underline; }
 
 .chat-message-assistant p {
   color: #8ddcff;

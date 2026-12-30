@@ -2,9 +2,24 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "re
 import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import "./ChatPanel.css";
 
-type Message = { id: string; role: "user" | "assistant"; content: string; attachments?: string[]; skill_ids?: string[]; contextLabels?: string[] };
+type Activity = { name: string; status: "running" | "finished"; detail: string };
+type Message = { id: string; role: "user" | "assistant"; content: string; attachments?: string[]; skill_ids?: string[]; contextLabels?: string[]; activity?: Activity[] };
 type Skill = { id: string; name: string; description: string };
 type Attachment = { id: string; name: string; mime: string };
+type ReasoningEffort = "off" | "low" | "high" | "xhigh";
+const reasoningOptions: { value: ReasoningEffort; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "low", label: "Low" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "X-High" },
+];
+
+function storedReasoningEffort(): ReasoningEffort {
+  try {
+    const saved = localStorage.getItem("jarvis-reasoning-effort");
+    return reasoningOptions.find(option => option.value === saved)?.value ?? "off";
+  } catch { return "off"; }
+}
 type ToolConfirmation = { approval_id: string; path: string; mode: string; content?: string };
 
 const API_URL = "http://127.0.0.1:8008";
@@ -47,9 +62,15 @@ export default function ChatPanel({
   const [replayActive, setReplayActive] = useState(false);
   const [replayPending, setReplayPending] = useState(false);
   const [thinkingVisible, setThinkingVisible] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const requestRef = useRef<{ id: string; controller: AbortController } | null>(null);
   const [toolConfirmation, setToolConfirmation] = useState<ToolConfirmation | null>(null);
   const [approvalSending, setApprovalSending] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(storedReasoningEffort);
+  const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
+  const reasoningMenuRef = useRef<HTMLDivElement>(null);
+  const reasoningButtonRef = useRef<HTMLButtonElement>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -114,6 +135,59 @@ export default function ChatPanel({
   useEffect(() => () => audioCleanupRef.current(), []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`${API_URL}/settings/reasoning`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(settings => {
+        try {
+          if (localStorage.getItem("jarvis-reasoning-effort")) return;
+        } catch { return; }
+        const option = reasoningOptions.find(item => item.value === settings?.default);
+        if (option) setReasoningEffort(option.value);
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!reasoningMenuOpen) return;
+    reasoningMenuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+    const close = (event: MouseEvent) => {
+      if (!reasoningMenuRef.current?.contains(event.target as Node) && !reasoningButtonRef.current?.contains(event.target as Node)) {
+        setReasoningMenuOpen(false);
+      }
+    };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setReasoningMenuOpen(false);
+        reasoningButtonRef.current?.focus();
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const buttons = Array.from(reasoningMenuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next]?.focus();
+      } else if (event.key === "Tab") {
+        setReasoningMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", keyboard);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", keyboard);
+    };
+  }, [reasoningMenuOpen]);
+
+  function selectReasoningEffort(value: ReasoningEffort) {
+    setReasoningEffort(value);
+    try { localStorage.setItem("jarvis-reasoning-effort", value); } catch { /* Storage may be unavailable. */ }
+    setReasoningMenuOpen(false);
+    reasoningButtonRef.current?.focus();
+  }
+
+  useEffect(() => {
     if (!menuOpen) return;
     menuRef.current?.querySelector<HTMLButtonElement>(".chat-add-menu button")?.focus();
     void fetch(`${API_URL}/skills`).then(async response => {
@@ -136,6 +210,7 @@ export default function ChatPanel({
     setUploading(true);
     setUploadError("");
     setMenuOpen(false);
+    setReasoningMenuOpen(false);
     try {
       const list = Array.from(files);
       if (list.some(file => file.size > 10 * 1024 * 1024)) throw new Error("Each file must be 10 MB or smaller.");
@@ -233,7 +308,11 @@ export default function ChatPanel({
     const userMessage: Message = { id: crypto.randomUUID(), role: "user", content: text,
       attachments: attachments.map(file => file.id), skill_ids: selectedSkills,
       contextLabels: [...attachments.map(file => file.name), ...selectedSkills.map(id => `Skill: ${skills.find(skill => skill.id === id)?.name ?? id}`)] };
-    const history = [...messages, userMessage];
+    const editIndex = editingId ? messages.findIndex(message => message.id === editingId) : -1;
+    const history = [...(editIndex >= 0 ? messages.slice(0, editIndex) : messages), userMessage];
+    setEditingId(null);
+    const request = { id: crypto.randomUUID(), controller: new AbortController() };
+    requestRef.current = request;
     const assistantMessage: Message = { id: crypto.randomUUID(), role: "assistant", content: "" };
     setPendingMessage(userMessage);
     setMessages([...history, assistantMessage]);
@@ -274,11 +353,14 @@ export default function ChatPanel({
       setPendingMessage(null);
       setDrawBorder(false);
       setThinkingVisible(true);
+      if (request.controller.signal.aborted) return;
 
       const response = await fetch(`${API_URL}/chat`, {
         method: "POST",
+        signal: request.controller.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history.map(({ role, content, attachments, skill_ids }) => ({ role, content, attachments, skill_ids })) }),
+        body: JSON.stringify({ request_id: request.id, reasoning_effort: reasoningEffort,
+          messages: history.map(({ role, content, attachments, skill_ids }) => ({ role, content, attachments, skill_ids })) }),
       });
       if (!response.ok) throw new Error(`Chat request failed (${response.status})`);
       if (!response.body) throw new Error("The chat service did not return a response stream.");
@@ -293,9 +375,16 @@ export default function ChatPanel({
           content?: string;
           error?: string;
           confirmation_required?: ToolConfirmation;
+          activity?: Activity;
         };
         if (chunk.error) throw new Error(chunk.error);
         if (chunk.confirmation_required) setToolConfirmation(chunk.confirmation_required);
+        if (chunk.activity) {
+          const activity = chunk.activity;
+          setMessages(current => current.map(message => message.id === assistantMessage.id ? {
+            ...message, activity: [...(message.activity ?? []).filter(item => !(item.name === activity.name && item.status === "running" && activity.status === "finished")), activity]
+          } : message));
+        }
         if (chunk.content) {
           fullResponse += chunk.content;
           setMessages((current) => {
@@ -324,6 +413,7 @@ export default function ChatPanel({
         try {
           const speech = await fetch(`${API_URL}/tts`, {
             method: "POST",
+            signal: request.controller.signal,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text: fullResponse }),
           });
@@ -335,6 +425,7 @@ export default function ChatPanel({
         }
       }
     } catch (error) {
+      if (request.controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : "Unknown error";
       setPendingMessage(null);
       setDrawBorder(false);
@@ -350,8 +441,33 @@ export default function ChatPanel({
         return next;
       });
     } finally {
+      if (requestRef.current === request) requestRef.current = null;
       setSending(false);
     }
+  }
+
+  function stopResponse() {
+    const request = requestRef.current;
+    if (!request) return;
+    if (toolConfirmation) void fetch(`${API_URL}/tool-approval`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approval_id: toolConfirmation.approval_id, approved: false }) }).catch(() => undefined);
+    void fetch(`${API_URL}/chat/stop/${request.id}`, { method: "POST" }).catch(() => undefined);
+    request.controller.abort();
+    audioCleanupRef.current();
+    setToolConfirmation(null);
+    setPendingMessage(null);
+    setDrawBorder(false);
+    setMessages(current => current.map((message, index) => index === current.length - 1 && message.role === "assistant"
+      ? { ...message, content: message.content || "Response stopped." } : message));
+  }
+
+  function editPrompt(message: Message) {
+    if (sending) return;
+    setEditingId(message.id);
+    resizeTextarea(message.content);
+    setAttachments((message.attachments ?? []).map((id, index) => ({ id, name: message.contextLabels?.[index] ?? "Attachment", mime: "" })));
+    setSelectedSkills(message.skill_ids ?? []);
+    textareaRef.current?.focus();
   }
 
   async function answerToolConfirmation(approved: boolean) {
@@ -396,14 +512,28 @@ export default function ChatPanel({
                     : { duration: 0.15 }}
                   style={{ width: message.role === "user" ? "58%" : "78%" }}
                 >
-                  {(message.content || (sending && thinkingVisible)) && (
+                  {message.content && (
                     <motion.p
                       initial={{ clipPath: "inset(0 100% 0 0)", opacity: 0 }}
                       animate={{ clipPath: "inset(0 0% 0 0)", opacity: 1 }}
                       transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-                    >{message.content || "Thinking…"}
+                    >{message.content}
                       {!!message.contextLabels?.length && <span className="chat-message-context">{message.contextLabels.join(" · ")}</span>}
                     </motion.p>
+                  )}
+                  {message.role === "user" && <button className="chat-edit" type="button" disabled={sending}
+                    onClick={() => editPrompt(message)}>Edit</button>}
+                  {message.role === "assistant" && (!!message.activity?.length || (sending && thinkingVisible && !message.content)) && (
+                    <details className="chat-activity">
+                      <summary>{sending && !message.content ? "Thinking…" : "Activity and sources"}</summary>
+                      {(message.activity ?? []).filter(item => item.name !== "Model" || !message.content).map((item, index) => (
+                        <div className="chat-activity-item" key={`${item.name}-${index}`}>
+                          <strong>{item.name.replace(/_/g, " ")}</strong> <span>{item.status === "running" && !sending ? "Stopped" : item.status}</span>
+                          <div>{item.detail.split(/(https?:\/\/[^\s]+)/g).map((part, i) => /^https?:\/\//.test(part)
+                            ? <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a> : <span key={i}>{part}</span>)}</div>
+                        </div>
+                      ))}
+                    </details>
                   )}
                 </motion.article>
               ))}
@@ -477,6 +607,16 @@ export default function ChatPanel({
           {uploading && <span>Uploading…</span>}
           {uploadError && <button type="button" role="alert" onClick={() => setUploadError("")}>{uploadError} ×</button>}
         </div>}
+        {editingId && <div className="chat-context-items"><button type="button" onClick={() => {
+          setEditingId(null); resizeTextarea(""); setAttachments([]); setSelectedSkills([]);
+        }}>Editing prompt · Cancel</button></div>}
+        {reasoningMenuOpen && <div ref={reasoningMenuRef} className="chat-reasoning-menu" role="menu" aria-label="Reasoning effort">
+          <div className="chat-reasoning-heading" aria-hidden="true">Reasoning effort</div>
+          {reasoningOptions.map(option => <button key={option.value} type="button" role="menuitemradio"
+            aria-checked={reasoningEffort === option.value} onClick={() => selectReasoningEffort(option.value)}>
+            <span>{option.label}</span>{reasoningEffort === option.value && <span aria-hidden="true">✓</span>}
+          </button>)}
+        </div>}
         <motion.form
           className="chat-composer"
           onSubmit={sendMessage}
@@ -487,7 +627,7 @@ export default function ChatPanel({
           transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
         >
           <button ref={addButtonRef} type="button" className="chat-add-button" aria-label="Add images, files or skills" aria-expanded={menuOpen}
-            disabled={sending || uploading} onClick={() => setMenuOpen(open => !open)}>
+            disabled={sending || uploading} onClick={() => { setReasoningMenuOpen(false); setMenuOpen(open => !open); }}>
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5v13M2.5 9h13" /></svg>
           </button>
           <motion.textarea
@@ -507,9 +647,18 @@ export default function ChatPanel({
             aria-label="Message Jarvis"
             disabled={sending}
           />
-          <button type="submit" disabled={sending || uploading || (!input.trim() && !attachments.length && !selectedSkills.length)} aria-label="Send message">
-            {sending ? "…" : "↑"}
-          </button>
+          <div className="chat-reasoning-control">
+            <button ref={reasoningButtonRef} type="button" className="chat-reasoning-button"
+              aria-label={`Reasoning effort: ${reasoningOptions.find(option => option.value === reasoningEffort)?.label}`}
+              aria-haspopup="menu" aria-expanded={reasoningMenuOpen}
+              onClick={() => { setMenuOpen(false); setReasoningMenuOpen(open => !open); }}>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 14c0-2-3-3.6-3-7a6 6 0 0 1 12 0c0 3.4-3 5-3 7M7 15.5h6M8 18h4" /></svg>
+              <span>{reasoningOptions.find(option => option.value === reasoningEffort)?.label}</span>
+              <svg className="chat-reasoning-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 7.5 3-3 3 3" /></svg>
+            </button>
+          </div>
+          {sending ? <button type="button" onClick={stopResponse} aria-label="Stop response">■</button> :
+            <button type="submit" disabled={uploading || (!input.trim() && !attachments.length && !selectedSkills.length)} aria-label="Send message">↑</button>}
         </motion.form>
         {sparksVisible && (
           <div className="chat-sparks" aria-hidden="true">
